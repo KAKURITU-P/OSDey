@@ -1,0 +1,16 @@
+/build*/
+out/
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.log
+*.exe
+*.dll
+*.lib
+*.obj
+*.o
+.env*
+*.local.*
+/private/

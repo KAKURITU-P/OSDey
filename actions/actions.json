@@ -1,0 +1,55 @@
+{
+  "action_sets": [
+    {
+      "name": "/actions/left",
+      "usage": "single"
+    },
+    {
+      "name": "/actions/right",
+      "usage": "single"
+    }
+  ],
+  "actions": [
+    {
+      "name": "/actions/left/in/position",
+      "type": "vector2",
+      "requirement": "mandatory"
+    },
+    {
+      "name": "/actions/left/in/click",
+      "type": "boolean",
+      "requirement": "mandatory"
+    },
+    {
+      "name": "/actions/right/in/position",
+      "type": "vector2",
+      "requirement": "mandatory"
+    },
+    {
+      "name": "/actions/right/in/click",
+      "type": "boolean",
+      "requirement": "mandatory"
+    }
+  ],
+  "default_bindings": [
+    {
+      "controller_type": "oculus_touch",
+      "binding_url": "oculus_touch.json"
+    },
+    {
+      "controller_type": "knuckles",
+      "binding_url": "knuckles.json"
+    }
+  ],
+  "localization": [
+    {
+      "language_tag": "en_US",
+      "/actions/left": "OSDey left",
+      "/actions/left/in/position": "left stick position",
+      "/actions/left/in/click": "left stick click",
+      "/actions/right": "OSDey right",
+      "/actions/right/in/position": "right stick position",
+      "/actions/right/in/click": "right stick click"
+    }
+  ]
+}

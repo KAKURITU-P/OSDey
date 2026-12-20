@@ -1,0 +1,62 @@
+#include "osc.hpp"
+#include <winsock2.h>
+#include <windows.h>
+#include <algorithm>
+
+namespace osdey {
+std::string utf8(const std::wstring& input) {
+    auto convert = [&](char* buf, int capacity) {
+        return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, input.data(),
+                                   int(input.size()), buf, capacity, nullptr, nullptr);
+    };
+    const int n = convert(nullptr, 0);
+    if (!n) return {};
+    std::string out(n, '\0');
+    if (convert(out.data(), n) != n) return {};
+    return out;
+}
+
+std::string packet(const std::wstring& text) {
+    if (text.empty() || text.size() > 144 || text.find(L'\0') != text.npos ||
+        std::count(text.begin(), text.end(), L'\n') >= 9) return {};
+    const auto body = utf8(text);
+    if (body.empty()) return {};
+    std::string bytes;
+    auto add = [&](const std::string& s) {
+        bytes += s;
+        bytes.append(4 - bytes.size() % 4, '\0');
+    };
+    add("/chatbox/input");
+    add(",sTF"); // Submit immediately, no notification SFX.
+    add(body);
+    return bytes;
+}
+
+bool transmit(const std::string& bytes, unsigned short port) {
+    if (bytes.empty()) return false;
+    WSADATA data{};
+    if (WSAStartup(MAKEWORD(2,2), &data)) return false;
+    SOCKET sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    bool ok = false;
+    if (sock != INVALID_SOCKET) {
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = htons(port);
+        ok = sendto(sock, bytes.data(), int(bytes.size()), 0,
+                    reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == int(bytes.size());
+        closesocket(sock);
+    }
+    WSACleanup();
+    return ok;
+}
+
+std::wstring handle(Effect effect, const Editor& editor, bool live) {
+    if (effect == Effect::unavailable) return L"未対応 / 無効な符号";
+    if (effect != Effect::send) return {};
+    const auto data = packet(editor.text());
+    if (data.empty()) return L"送信不可（長さ・行数・文字）";
+    if (!live) return L"DRY RUN  " + std::to_wstring(data.size()) + L" bytes";
+    return transmit(data, 9000) ? L"UDP送出（到達未確認）" : L"UDP送出失敗";
+}
+}

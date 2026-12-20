@@ -1,0 +1,39 @@
+{
+  "controller_type": "knuckles",
+  "name": "OSDey sticks",
+  "description": "Stick position and click only",
+  "bindings": {
+    "/actions/left": {
+      "sources": [
+        {
+          "path": "/user/hand/left/input/joystick",
+          "mode": "joystick",
+          "inputs": {
+            "position": {
+              "output": "/actions/left/in/position"
+            },
+            "click": {
+              "output": "/actions/left/in/click"
+            }
+          }
+        }
+      ]
+    },
+    "/actions/right": {
+      "sources": [
+        {
+          "path": "/user/hand/right/input/joystick",
+          "mode": "joystick",
+          "inputs": {
+            "position": {
+              "output": "/actions/right/in/position"
+            },
+            "click": {
+              "output": "/actions/right/in/click"
+            }
+          }
+        }
+      ]
+    }
+  }
+}
