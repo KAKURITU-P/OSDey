@@ -17,6 +17,12 @@
             }
           }
         }
+      ],
+      "haptics": [
+        {
+          "output": "/actions/left/out/pulse",
+          "path": "/user/hand/left/output/haptic"
+        }
       ]
     },
     "/actions/right": {
@@ -32,6 +38,12 @@
               "output": "/actions/right/in/click"
             }
           }
+        }
+      ],
+      "haptics": [
+        {
+          "output": "/actions/right/out/pulse",
+          "path": "/user/hand/right/output/haptic"
         }
       ]
     }

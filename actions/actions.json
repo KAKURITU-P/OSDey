@@ -29,6 +29,16 @@
       "name": "/actions/right/in/click",
       "type": "boolean",
       "requirement": "mandatory"
+    },
+    {
+      "name": "/actions/left/out/pulse",
+      "type": "vibration",
+      "requirement": "optional"
+    },
+    {
+      "name": "/actions/right/out/pulse",
+      "type": "vibration",
+      "requirement": "optional"
     }
   ],
   "default_bindings": [
@@ -49,7 +59,9 @@
       "/actions/left/in/click": "left stick click",
       "/actions/right": "OSDey right",
       "/actions/right/in/position": "right stick position",
-      "/actions/right/in/click": "right stick click"
+      "/actions/right/in/click": "right stick click",
+      "/actions/left/out/pulse": "left feedback",
+      "/actions/right/out/pulse": "right feedback"
     }
   ]
 }

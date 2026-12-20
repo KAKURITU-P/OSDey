@@ -16,7 +16,7 @@ std::string utf8(const std::wstring& input) {
     return out;
 }
 
-std::string packet(const std::wstring& text) {
+std::string packet(const std::wstring& text, Output mode) {
     if (text.empty() || text.size() > 144 || text.find(L'\0') != text.npos ||
         std::count(text.begin(), text.end(), L'\n') >= 9) return {};
     const auto body = utf8(text);
@@ -27,7 +27,7 @@ std::string packet(const std::wstring& text) {
         bytes.append(4 - bytes.size() % 4, '\0');
     };
     add("/chatbox/input");
-    add(",sTF"); // Submit immediately, no notification SFX.
+    add(mode == Output::post ? ",sTF" : ",sFF"); // True only for explicit posting.
     add(body);
     return bytes;
 }
@@ -51,12 +51,15 @@ bool transmit(const std::string& bytes, unsigned short port) {
     return ok;
 }
 
-std::wstring handle(Effect effect, const Editor& editor, bool live) {
+std::wstring handle(Effect effect, const Editor& editor, Output mode, bool* accepted) {
+    if (accepted) *accepted = false;
     if (effect == Effect::unavailable) return L"未対応 / 無効な符号";
-    if (effect != Effect::send) return {};
-    const auto data = packet(editor.text());
+    if (effect != Effect::send && effect != Effect::quick) return {};
+    const auto data = packet(editor.payload(effect), mode);
     if (data.empty()) return L"送信不可（長さ・行数・文字）";
-    if (!live) return L"DRY RUN  " + std::to_wstring(data.size()) + L" bytes";
-    return transmit(data, 9000) ? L"UDP送出（到達未確認）" : L"UDP送出失敗";
+    if (mode == Output::dry) return L"DRY RUN  " + std::to_wstring(data.size()) + L" bytes";
+    if (!transmit(data, 9000)) return L"UDP送出失敗";
+    if (accepted) *accepted = true;
+    return mode == Output::draft ? L"下書き送出（到達未確認）" : L"投稿送出（到達未確認）";
 }
 }

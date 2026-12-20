@@ -27,8 +27,8 @@ const vector<Row> latin = {
     {L"A–G", L"ABCDEFG", {}}, {L"H–M", L"HIJKLM", {}},
     {L"N–S", L"NOPQRS", {}}, {L"T–Z", L"TUVWXYZ", {}}
 };
-const vector<wstring> commands = {L"削除", L"変換確定", L"変換候補変更", L"空白",
-                                   L"定型文", L"言語切替", L"送信"};
+const vector<wstring> commands = {L"送信", L"変換候補変更", L"変換確定", L"空白",
+                                   L"定型文", L"言語切替"};
 constexpr std::string_view codes[] = {
     ".-", "-...", "-.-.", "-..", ".", "..-.", "--.", "....", "..", ".---",
     "-.-", ".-..", "--", "-.", "---", ".--.", "--.-", ".-.", "...", "-",
@@ -62,7 +62,104 @@ std::optional<Key> Detector::sample(float x, float y, bool pressed) {
     return {};
 }
 
+void Buffer::refresh() {
+    text = fixed + (choices.empty() ? reading : choices[choice]) + tail;
+}
+
+void Buffer::freeze() {
+    ++revision;
+    due = Clock::time_point::max();
+}
+
+void Buffer::changed() {
+    freeze();
+    choices.clear();
+    choice = 0;
+    selecting = false;
+    if (live && reading.size() >= 3 && reading.size() <= 144)
+        due = Clock::now() + std::chrono::milliseconds(250);
+    refresh();
+}
+
+void Buffer::append(wchar_t c) {
+    if (live && ((c >= L'ぁ' && c <= L'ん') || c == L'ー')) {
+        // Keep earlier readings editable across Latin text and punctuation.
+        if (!tail.empty()) {
+            history.push_back({fixed.size(),reading,tail,choices,choice});
+            fixed = text;
+            reading.clear();
+            tail.clear();
+        }
+        reading += c;
+        changed();
+    } else {
+        if (reading.empty()) fixed += c;
+        else tail += c;
+        refresh();
+    }
+}
+
+void Buffer::erase() {
+    if (!tail.empty()) {
+        auto last = tail.back();
+        tail.pop_back();
+        if (last >= 0xdc00 && last <= 0xdfff && !tail.empty() &&
+            tail.back() >= 0xd800 && tail.back() <= 0xdbff) tail.pop_back();
+    }
+    else if (!reading.empty()) {
+        reading.pop_back();
+        if (reading.empty() && !history.empty()) {
+            auto previous = std::move(history.back());
+            history.pop_back();
+            fixed.resize(previous.offset);
+            reading = std::move(previous.kana);
+            tail = std::move(previous.suffix);
+            choices = std::move(previous.options);
+            choice = previous.selected;
+            freeze();
+            refresh();
+            return;
+        }
+        changed();
+        return;
+    } else if (!fixed.empty()) {
+        const auto last = fixed.back();
+        fixed.pop_back();
+        if (last >= 0xdc00 && last <= 0xdfff && !fixed.empty() &&
+            fixed.back() >= 0xd800 && fixed.back() <= 0xdbff) fixed.pop_back();
+    }
+    refresh();
+}
+
+void Buffer::commit() {
+    history.clear();
+    fixed = text;
+    reading.clear();
+    tail.clear();
+    changed();
+}
+
+bool Buffer::choose() {
+    if (!live || reading.empty() || reading.size() > 144) return false;
+    if (choices.empty()) {
+        choices.push_back(reading);
+        due = Clock::now();
+    }
+    selecting = true;
+    return true;
+}
+
+void Buffer::accept(unsigned long long id, vector<wstring> values) {
+    if (id != revision || reading.empty() || values.empty()) return;
+    if (std::find(values.begin(),values.end(),reading) == values.end()) values.push_back(reading);
+    choices = std::move(values);
+    choice = 0;
+    refresh();
+}
+
 void Editor::reset() {
+    browsing = false;
+    buffer.selecting = false;
     row = branch = -1;
     cursor = 0;
     code.clear();
@@ -73,6 +170,8 @@ bool Editor::operations() const {
 }
 
 int Editor::count() const {
+    if (browsing) return int(phrases.size());
+    if (choosing()) return buffer.size();
     const auto& rows = english ? latin : kana;
     if (row < 0) return int(rows.size()) + 1;
     if (operations()) return int(commands.size());
@@ -81,20 +180,42 @@ int Editor::count() const {
                       : int(r.extra[branch].letters.size());
 }
 
+wstring Editor::language() const {
+    if (browsing) return L"定型文";
+    if (choosing()) return L"候補";
+    return !english ? L"JP" : morse ? L"Morse" : L"EN";
+}
+
 wstring Editor::label() const {
+    return language() + L"   " + item(cursor);
+}
+
+wstring Editor::above() const {
+    if (!choosing() && english && morse && !operations()) return L"短点";
+    const int n = count();
+    return item((cursor+n-1)%n);
+}
+
+wstring Editor::below() const {
+    if (!choosing() && english && morse && !operations()) return L"長点";
+    return item((cursor+1)%count());
+}
+
+wstring Editor::item(int index) const {
     const auto& rows = english ? latin : kana;
-    wstring prefix = !english ? L"JP   " : morse ? L"Morse   " : L"EN   ";
-    if (operations()) return prefix + commands[cursor];
+    if (browsing) return (phrases[index].immediate ? L"即送 " : L"挿入 ") + phrases[index].text;
+    if (choosing()) return buffer.option(index);
+    if (operations()) return commands[index];
     if (english && morse) {
-        if (code.empty()) return prefix + L"Root";
+        if (code.empty()) return L"Root";
         wchar_t c = decode(code);
-        return prefix + wstring(code.begin(), code.end()) + L"  " + (c ? c : L'?');
+        return wstring(code.begin(), code.end()) + L"  " + (c ? c : L'?');
     }
-    if (row < 0) return prefix + (cursor == int(rows.size()) ? L"操作" : rows[cursor].name);
+    if (row < 0) return (index == int(rows.size()) ? L"操作" : rows[index].name);
     const Row& r = rows[row];
-    if (branch >= 0) return prefix + r.extra[branch].letters[cursor];
-    if (cursor < int(r.letters.size())) return prefix + r.letters[cursor];
-    return prefix + r.extra[cursor - r.letters.size()].name;
+    if (branch >= 0) return wstring(1,r.extra[branch].letters[index]);
+    if (index < int(r.letters.size())) return wstring(1,r.letters[index]);
+    return r.extra[index - r.letters.size()].name;
 }
 
 Effect Editor::select() {
@@ -104,12 +225,41 @@ Effect Editor::select() {
         cursor = 0;
         return result;
     }
-    if (operations()) {
+    if (browsing) {
+        const auto& phrase = phrases[cursor];
+        if (phrase.immediate) {
+            outgoing = phrase.text;
+            result = Effect::quick;
+        } else buffer.insertLiteral(phrase.text);
+    } else if (operations()) {
         switch (cursor) {
-        case 0: buffer.erase(); break;
+        case 0:
+            if (!text().empty()) {
+                buffer.freeze();
+                result = Effect::send;
+            }
+            break;
+        case 1:
+            if (buffer.choose()) {
+                cursor = buffer.index();
+                return result;
+            }
+            result = Effect::unavailable;
+            break;
+        case 2:
+            if (buffer.pending()) buffer.commit();
+            else result = Effect::unavailable;
+            break;
         case 3: buffer.append(L' '); break;
+        case 4:
+            if (phrases.empty()) result = Effect::unavailable;
+            else {
+                browsing = true;
+                cursor = 0;
+                return result;
+            }
+            break;
         case 5: english = !english; break;
-        case 6: if (!text().empty()) result = Effect::send; break;
         default: result = Effect::unavailable;
         }
     } else {
@@ -127,7 +277,16 @@ Effect Editor::select() {
 }
 
 Effect Editor::step(Key key) {
-    if (key == Key::click || key == Key::left) {
+    outgoing.clear();
+    if (choosing() && key != Key::click) {
+        if (key == Key::left) { buffer.raw(); reset(); }
+        else if (key == Key::right) { buffer.freeze(); reset(); }
+        else {
+            cursor = (cursor + count() + (key == Key::up ? -1 : 1)) % count();
+            buffer.preview(cursor);
+        }
+    } else if (key == Key::click || key == Key::left) {
+        if (key == Key::left && row < 0 && cursor == 0 && code.empty()) buffer.erase();
         if (key == Key::click) english = !english;
         reset();
     } else if (english && morse && !operations()) {

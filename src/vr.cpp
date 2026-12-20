@@ -1,4 +1,9 @@
 #include "osc.hpp"
+#include "hold.hpp"
+#include "mozc.hpp"
+#include "phrases.hpp"
+#include "texture.hpp"
+#include "placement.hpp"
 #include "osd.hpp"
 #include "override.hpp"
 #include <openvr.h>
@@ -48,7 +53,10 @@ bool overrideEnabled() {
         k_pch_SteamVR_AllowGlobalActionSetPriority, &err) && err == VRSettingsError_None;
 }
 
-int run(const std::string& side, bool morse, bool live, bool allowTest, bool hidden) {
+enum class Display { full, compact, minimal, hidden };
+
+int run(const std::string& side, bool morse, Output mode, bool allowTest, Display display, bool diag,
+        int holdMs, bool haptics, bool managed, bool live, bool raw, Placement placement) {
     wchar_t path[32768];
     const auto n = GetModuleFileNameW(nullptr,path,32768);
     if (!n || n >= 32768) throw std::runtime_error("Executable path unavailable");
@@ -56,6 +64,7 @@ int run(const std::string& side, bool morse, bool live, bool allowTest, bool hid
     EVRInitError err;
     auto* system = VR_Init(&err, VRApplication_Overlay);
     check(err, "VR_Init");
+    OverlayTexture texture(raw);
     Session session;
     auto* input = VRInput();
     auto* osd = VROverlay();
@@ -70,22 +79,83 @@ int run(const std::string& side, bool morse, bool live, bool allowTest, bool hid
     check(input->GetActionHandle((set+"/in/position").c_str(), &axis), "position");
     check(input->GetActionHandle((set+"/in/click").c_str(), &click), "click");
 
+    VRActionHandle_t pulse{};
+    if (haptics && input->GetActionHandle((set+"/out/pulse").c_str(), &pulse))
+        pulse = 0;
+    auto vibrate = [&](bool entering) {
+        if (!pulse) return;
+        auto buzz = [&](float delay, float duration) {
+            input->TriggerHapticVibrationAction(pulse,delay,duration,130,0.45f,active.ulRestrictedToDevice);
+        };
+        buzz(0, entering ? .045f : .16f);
+        if (entering) buzz(.12f,.045f);
+    };
     auto& id = session.overlay;
-    if (!hidden) {
-        check(osd->CreateOverlay("org.osdey.phase0","OSDey",&id),"CreateOverlay");
-        HmdMatrix34_t pose{{{1,0,0,0},{0,1,0,-0.20f},{0,0,1,-0.9f}}};
-        check(osd->SetOverlayTransformTrackedDeviceRelative(id,k_unTrackedDeviceIndex_Hmd,&pose),"pose");
-        check(osd->SetOverlayWidthInMeters(id,0.54f),"width");
-        check(osd->SetOverlayAlpha(id,0.90f),"alpha");
-    }
+    bool layoutChanged = true;
+    TrackedDeviceIndex_t attached = k_unTrackedDeviceIndexInvalid;
+    std::string commands;
+    auto placeOverlay = [&](VRInputValueHandle_t origin) {
+        if (!id) check(osd->CreateOverlay("org.osdey.phase0","OSDey",&id),"CreateOverlay");
+        const bool head = placement.anchor == Anchor::head;
+        const bool billboard = placement.anchor == Anchor::billboard;
+        TrackedDeviceIndex_t target = k_unTrackedDeviceIndex_Hmd;
+        HmdMatrix34_t pose = placement.relative();
+        if (!head) {
+            InputOriginInfo_t info{};
+            if (!origin || input->GetOriginTrackedDeviceInfo(origin,&info,sizeof(info)) != VRInputError_None ||
+                info.devicePath != active.ulRestrictedToDevice ||
+                info.trackedDeviceIndex == k_unTrackedDeviceIndex_Hmd ||
+                info.trackedDeviceIndex >= k_unMaxTrackedDeviceCount) return false;
+            target = info.trackedDeviceIndex;
+            TrackedDevicePose_t poses[k_unMaxTrackedDeviceCount]{};
+            const auto space = TrackingUniverseStanding;
+            system->GetDeviceToAbsoluteTrackingPose(space,0,poses,k_unMaxTrackedDeviceCount);
+            const auto& controller = poses[target];
+            if (!controller.bDeviceIsConnected || !controller.bPoseIsValid) return false;
+            if (billboard) {
+                const auto& hmd = poses[k_unTrackedDeviceIndex_Hmd];
+                if (!hmd.bPoseIsValid || !facing(placement,hmd.mDeviceToAbsoluteTracking,
+                                                controller.mDeviceToAbsoluteTracking,pose)) return false;
+                check(osd->SetOverlayTransformAbsolute(id,space,&pose),"billboard");
+            }
+        }
+        if (!billboard && (layoutChanged || attached != target))
+            check(osd->SetOverlayTransformTrackedDeviceRelative(id,target,&pose),"attach");
+        attached = target;
+        if (layoutChanged) {
+            check(osd->SetOverlayWidthInMeters(id,placement.width*.01f),"width");
+            check(osd->SetOverlayAlpha(id,placement.alpha*.01f),"alpha");
+            layoutChanged = false;
+        }
+        return true;
+    };
     SetConsoleCtrlHandler(stop,TRUE);
-    std::cout << side << (live ? " LIVE OSC" : " DRY RUN") << " | Q: quit";
+    std::cout << side << (mode == Output::dry ? " DRY RUN" : mode == Output::draft ? " DRAFT" : " POST") << " | D: display | Q: quit";
     if (allowTest) std::cout << " | B: toggle 10s override request (not proof of blocking)";
     std::cout << std::endl;
-    Editor editor(morse);
+    Mozc mozc(live && !diag);
+    Editor editor(morse,mozc.available());
+    editor.phrases = loadPhrases();
     Detector detector;
     OverrideTrial trial;
+    HoldButton hold;
+    const bool legacy = diag || allowTest;
+    bool editing = false;
+    bool shown = false;
+    auto setEditing = [&](bool enable) {
+        active.nPriority = enable ? k_nActionSetOverlayGlobalPriorityMin : 0;
+        check(input->UpdateActionState(&active,sizeof(active),1),"change priority");
+        editing = enable;
+        hold = {};
+        detector = {};
+        editor.cancelNavigation();
+        vibrate(enable);
+    };
     bool ready = false;
+    bool clickAvailable = false;
+    auto nextReport = Clock::now();
+    std::wstring report;
+    const std::wstring hand = side == "left" ? L"L " : L"R ";
     std::wstring last, notice;
     while (!stopping) {
         VREvent_t event{};
@@ -96,46 +166,158 @@ int run(const std::string& side, bool morse, bool live, bool allowTest, bool hid
             }
         }
         bool toggle = false;
-        if (_kbhit()) {
-            const int c = _getch();
+        int c = 0;
+        if (managed) {
+            // The manager owns the write end. Exit if it closes or crashes.
+            HANDLE pipe = GetStdHandle(STD_INPUT_HANDLE);
+            DWORD pending = 0, read = 0;
+            if (!PeekNamedPipe(pipe,nullptr,0,nullptr,&pending,nullptr)) break;
+            if (pending) {
+                char chunk[512];
+                if (!ReadFile(pipe,chunk,std::min<DWORD>(pending,sizeof(chunk)),&read,nullptr)) break;
+                commands.append(chunk,read);
+            }
+            if (commands.size() > 4096) break;
+            while (!commands.empty()) {
+                if (commands[0] != 'P') {
+                    c = commands[0];
+                    commands.erase(0,1);
+                    break;
+                }
+                const auto end = commands.find('\n');
+                if (end == std::string::npos) break;
+                if (placement.parse(commands.substr(1,end-1))) layoutChanged = true;
+                commands.erase(0,end+1);
+            }
+        } else if (_kbhit()) c = _getch();
+        if (c) {
             if (c == 'q' || c == 'Q') break;
+            if (c == 'd' || c == 'D') {
+                switch (display) {
+                case Display::full: display = Display::compact; break;
+                case Display::compact: display = Display::minimal; break;
+                case Display::minimal: display = Display::hidden; break;
+                case Display::hidden: display = Display::full; break;
+                }
+                if (display == Display::hidden && shown) {
+                    check(osd->HideOverlay(id),"HideOverlay");
+                    shown = false;
+                }
+                last.clear();
+            }
             toggle = allowTest && (c == 'b' || c == 'B');
         }
-        const bool allowed = (toggle || active.nPriority) && ready &&
+        const bool allowed = (toggle || active.nPriority) && ready && clickAvailable &&
                              !osd->IsDashboardVisible() && overrideEnabled();
         if (toggle && !allowed) std::cout << "Override refused: check bindings and settings\n";
         const bool test = trial.update(Clock::now(),toggle,allowed);
-        if (test != (active.nPriority != 0)) {
+        if (legacy && test != (active.nPriority != 0)) {
             detector = {};
-            editor.step(Key::left);
+            editor.cancelNavigation();
             notice.clear();
         }
-        active.nPriority = test ? k_nActionSetOverlayGlobalPriorityMin : 0;
+        if (legacy) active.nPriority = test ? k_nActionSetOverlayGlobalPriorityMin : 0;
         check(input->UpdateActionState(&active,sizeof(active),1),"UpdateActionState");
         InputAnalogActionData_t stick{};
         InputDigitalActionData_t button{};
         check(input->GetAnalogActionData(axis,&stick,sizeof(stick),active.ulRestrictedToDevice),"axis");
         check(input->GetDigitalActionData(click,&button,sizeof(button),active.ulRestrictedToDevice),"button");
-        ready = stick.bActive && button.bActive && !osd->IsDashboardVisible();
-        if (!ready) {
+        const bool dashboard = osd->IsDashboardVisible();
+        ready = stick.bActive && !dashboard;
+        clickAvailable = button.bActive;
+        const bool pressed = clickAvailable && button.bState;
+        if (!clickAvailable) trial.cancel();
+        if (!legacy) {
+            const bool available = ready && clickAvailable;
+            const auto press = available
+                ? hold.sample(Clock::now(),stick.x,stick.y,pressed,std::chrono::milliseconds(holdMs))
+                : Press::none;
+            if (!available || (editing && !allowed)) {
+                if (editing) setEditing(false);
+                hold = {};
+                notice.clear();
+            } else if (press == Press::hold) {
+                if (editing || overrideEnabled()) {
+                    setEditing(!editing);
+                    notice.clear();
+                } else {
+                    notice = L"SteamVR override OFF";
+                    vibrate(false);
+                }
+            } else if (editing) {
+                auto key = detector.sample(stick.x,stick.y,pressed);
+                if (press == Press::tap) key = Key::click;
+                else if (key == Key::click) key.reset();
+                if (key) {
+                    const auto effect = editor.step(*key);
+                    bool sent = false;
+                    notice = handle(effect,editor,mode,&sent);
+                    if (effect == Effect::quick) {
+                        if (sent && editor.text().empty()) setEditing(false);
+                    } else if (sent || (effect == Effect::send && mode == Output::dry &&
+                                 !packet(editor.text(), mode).empty())) {
+                        if (sent && mode == Output::post) editor.clearText();
+                        setEditing(false);
+                    }
+                }
+            }
+        } else if (!ready) {
             trial.cancel();
             detector = {};
-            editor.step(Key::left);
+            editor.cancelNavigation();
             notice.clear();
-        } else if (auto key = detector.sample(stick.x,stick.y,button.bState)) {
+        } else if (auto key = detector.sample(stick.x,stick.y,pressed)) {
             const auto effect = editor.step(*key);
-            notice = handle(effect,editor,live);
+            notice = handle(effect,editor,mode);
         }
-        std::wstring status = !ready ? L"INACTIVE" : test ? L"OVERRIDE REQUEST" : L"READ";
-        status += live ? L"  /  OSC ON" : L"  /  DRY RUN";
-        auto label = notice.empty() ? editor.label() : notice;
-        auto current = status + L"\n" + label + L"\n" + editor.text();
-        if (current != last) {
-            std::cout << utf8(status) << " | " << utf8(label) << std::endl;
-            if (!hidden) {
-                auto pixels = render(status,label,editor.text());
-                check(osd->SetOverlayRaw(id,pixels.data(),width,height,4),"SetOverlayRaw");
-                if (last.empty()) check(osd->ShowOverlay(id),"ShowOverlay");
+        mozc.update(editor.composition());
+        if (!mozc.available()) editor.composition().live = false;
+        std::wstring status = hand;
+        if (dashboard) status += L"DASHBOARD";
+        else if (!stick.bActive) status += L"NO AXIS";
+        else if (!clickAvailable) status += L"AXIS ONLY";
+        else if (!legacy) status += editing ? L"INPUT" : L"STANDBY";
+        else status += test ? L"OVERRIDE REQUEST" : L"READ";
+        status += mode == Output::dry ? L" / DRY RUN" : mode == Output::draft ? L" / DRAFT" : L" / POST";
+        if (texture.usesRaw()) status += L" / RAW";
+        if (live && !diag && !mozc.available()) status += L" / KANA ONLY";
+        else if (editor.composition().pending()) status += L" / 未確定";
+        const bool requested = (legacy || editing) && display != Display::hidden;
+        const bool visible = requested && placeOverlay(stick.activeOrigin);
+        if (requested && !visible) status += L" / NO POSE";
+        if (!visible && shown) {
+            check(osd->HideOverlay(id),"HideOverlay");
+            shown = false;
+        }
+        auto label = display == Display::minimal && !editor.inPhrases() ? editor.language() : editor.label();
+        const bool full = display == Display::full;
+        Neighbors neighbors;
+        if (full) {
+            status += L"   " + editor.language();
+            label = editor.selected();
+            neighbors = {editor.above(), editor.below()};
+        }
+        if (!notice.empty()) label = notice;
+        if (diag && Clock::now() >= nextReport) {
+            nextReport = Clock::now() + std::chrono::milliseconds(100);
+            auto percent = [](float v) { return std::to_wstring(int(v * 100)); };
+            report = L"X=" + percent(stick.x) + L" Y=" + percent(stick.y)
+                   + L" C=" + (clickAvailable ? (pressed ? L"1" : L"0") : L"-")
+                   + (detector.isArmed() ? L" READY" : L" WAIT");
+        }
+        auto current = status + L"\n" + label + L"\n" + editor.text() + report;
+        if (full) current += L"\n" + neighbors.above + L"\n" + neighbors.below;
+        if (current != last || (visible && !shown)) {
+            std::cout << utf8(status) << " | " << utf8(editor.inPhrases() ? L"定型文" : editor.choosing() ? L"候補" : label);
+            if (diag) std::cout << " | " << utf8(report);
+            std::cout << std::endl;
+            if (visible) {
+                const bool minimal = display == Display::minimal && ready && !test && !diag;
+                auto& pixels = render(minimal ? L"" : status,label,diag ? report : editor.text(),
+                                     full ? &neighbors : nullptr);
+                check(texture.submit(system,osd,id,pixels,full ? fullHeight : height),"Overlay texture");
+                if (!shown) check(osd->ShowOverlay(id),"ShowOverlay");
+                shown = true;
             }
             last = current;
         }
@@ -145,7 +327,14 @@ int run(const std::string& side, bool morse, bool live, bool allowTest, bool hid
 }
 }
 
+struct ConsoleEncoding {
+    UINT previous = GetConsoleOutputCP();
+    ConsoleEncoding() { if (previous) SetConsoleOutputCP(CP_UTF8); }
+    ~ConsoleEncoding() { if (previous) SetConsoleOutputCP(previous); }
+};
+
 int main(int argc,char** argv) {
+    ConsoleEncoding encoding;
     try {
         if (argc == 2 && std::string(argv[1]) == "--probe") {
             auto pixels = render(L"DRY RUN", L"JP   あ行", L"あがA");
@@ -167,18 +356,54 @@ int main(int argc,char** argv) {
             return 0;
         }
         std::string side;
-        bool morse=false, live=false, test=false, hidden=false;
+        Output mode = Output::dry;
+        bool morse=false, test=false, diag=false;
+        Display display = Display::compact;
+        Placement placement;
+        int holdMs = 1000;
+        bool managed = false, haptics = true, live = true, raw = false;
         for (int i=1; i<argc; ++i) {
             std::string arg = argv[i];
             if ((arg == "left" || arg == "right") && side.empty()) side = arg;
+            else if (arg == "--raw-overlay") raw=true;
+            else if (arg == "--kana-only") live=false;
             else if (arg == "--morse") morse=true;
-            else if (arg == "--osc") live=true;
+            else if (arg == "--osc" && mode == Output::dry) mode = Output::post;
+            else if (arg == "--draft" && mode == Output::dry) mode = Output::draft;
             else if (arg == "--allow-test") test=true;
-            else if (arg == "--hidden") hidden=true;
+            else if (arg == "--hidden") display = Display::hidden;
+            else if (arg == "--display" && i+1 < argc) {
+                const std::string value = argv[++i];
+                if (value == "full") display = Display::full;
+                else if (value == "compact") display = Display::compact;
+                else if (value == "minimal") display = Display::minimal;
+                else if (value == "hidden") display = Display::hidden;
+                else return 2;
+            }
+            else if (arg == "--diag") diag=true;
+            else if (arg == "--managed") managed=true;
+            else if (arg == "--anchor" && i+1 < argc) {
+                if (!placement.parse(argv[++i])) return 2;
+            }
+            else if (arg == "--no-haptics") haptics=false;
+            else if (arg == "--hold-ms" && i+1 < argc) {
+                const std::string value = argv[++i];
+                if (value.empty() || value.size() > 4 || value.find_first_not_of("0123456789") != value.npos) return 2;
+                holdMs = std::stoi(value);
+                if (holdMs < 500 || holdMs > 2000) return 2;
+            }
             else return 2;
         }
-        if (side.empty()) return 2;
-        return run(side,morse,live,test,hidden);
+        if (side.empty() || (diag && (mode != Output::dry || test))) {
+            std::cerr << "Choose left or right. Use --diag without --draft, --osc or --allow-test.\n";
+            return 2;
+        }
+        const auto lock = CreateMutexW(nullptr,FALSE,L"Local\\OSDey_VR_Session");
+        if (!lock || GetLastError() == ERROR_ALREADY_EXISTS) {
+            std::cerr << "OSDey is already running or unavailable.\n";
+            return 3;
+        }
+        return run(side,morse,mode,test,display,diag,holdMs,haptics,managed,live,raw,placement);
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

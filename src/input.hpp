@@ -1,26 +1,63 @@
 #pragma once
 #include <optional>
+#include <vector>
+#include <chrono>
 #include <string>
 
 namespace osdey {
 enum class Key { up, down, right, left, click };
-enum class Effect { none, send, unavailable };
+enum class Effect { none, send, quick, unavailable };
 
 class Detector {
     bool armed = false;
 public:
+    bool isArmed() const { return armed; }
     std::optional<Key> sample(float x, float y, bool pressed);
 };
 
 class Buffer {
-    std::wstring text;
+    struct Span {
+        size_t offset;
+        std::wstring kana, suffix;
+        std::vector<std::wstring> options;
+        size_t selected;
+    };
+    std::vector<Span> history;
+    std::wstring fixed, reading, tail, text;
+    std::vector<std::wstring> choices;
+    size_t choice = 0;
+    void changed();
+    void refresh();
 public:
-    void append(wchar_t c) { text += c; }
-    void erase() { if (!text.empty()) text.pop_back(); } // Current trees only emit BMP characters.
+    bool live = false;
+    bool selecting = false;
+    unsigned long long revision = 0;
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point due = Clock::time_point::max();
+    void append(wchar_t c);
+    void insertLiteral(const std::wstring& s) {
+        (reading.empty() ? fixed : tail) += s;
+        refresh();
+    }
+    void erase();
+    void commit();
+    void freeze();
+    bool choose();
+    void accept(unsigned long long id, std::vector<std::wstring> values);
+    const std::wstring& kana() const { return reading; }
+    int size() const { return int(choices.size()); }
+    int index() const { return int(choice); }
+    void preview(int i) { choice = i; refresh(); }
+    std::wstring option(int i) const { return choices.at(i); }
+    void raw() { changed(); freeze(); }
+    bool pending() const { return !reading.empty(); }
     const std::wstring& value() const { return text; }
 };
 
+struct Phrase { std::wstring text; bool immediate = false; };
 class Editor {
+    bool browsing = false;
+    std::wstring outgoing;
     bool morse;
     bool english = false;
     Buffer buffer;
@@ -31,11 +68,32 @@ class Editor {
     bool operations() const;
     int count() const;
     void reset();
+    std::wstring item(int index) const;
     Effect select();
 public:
-    explicit Editor(bool useMorse = false) : morse(useMorse) {}
+    std::vector<Phrase> phrases;
+    bool inPhrases() const { return browsing; }
+    const std::wstring& payload(Effect effect) const {
+        return effect == Effect::quick ? outgoing : text();
+    }
+    explicit Editor(bool useMorse = false, bool live = false) : morse(useMorse) { buffer.live = live; }
+    void cancelNavigation() { reset(); }
+    Buffer& composition() { return buffer; }
+    bool choosing() const { return buffer.selecting; }
     Effect step(Key key);
+    std::wstring language() const;
     std::wstring label() const;
+    std::wstring selected() const { return item(cursor); }
+    std::wstring above() const;
+    std::wstring below() const;
+    void clearText() {
+        const bool live = buffer.live;
+        const auto id = buffer.revision;
+        buffer = {};
+        buffer.live = live;
+        buffer.revision = id + 1;
+        reset();
+    }
     const std::wstring& text() const { return buffer.value(); }
 };
 }

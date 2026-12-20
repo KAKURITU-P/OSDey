@@ -1,6 +1,9 @@
 #include "osc.hpp"
+#include "hold.hpp"
 #include "override.hpp"
 #include <winsock2.h>
+#include "phrases.hpp"
+#include <sstream>
 #include <iostream>
 #include <stdexcept>
 using namespace osdey;
@@ -37,13 +40,39 @@ void overrides() {
     CHECK(!trial.update(t+seconds(17),false,true));
 }
 
+void holdButton() {
+    using namespace std::chrono;
+    HoldButton button;
+    auto sample = [&](int ms, bool down, float x = 0) {
+        return button.sample(steady_clock::time_point{}+milliseconds(ms),x,0,down,seconds(1));
+    };
+    CHECK(sample(0,true) == Press::none);
+    CHECK(sample(1500,true) == Press::none);
+    CHECK(sample(1501,false) == Press::none);
+    CHECK(sample(1600,true) == Press::none);
+    CHECK(sample(2599,true) == Press::none);
+    CHECK(sample(2600,true) == Press::hold);
+    CHECK(sample(4600,true) == Press::none);
+    CHECK(sample(4700,false) == Press::none);
+    CHECK(sample(4800,true) == Press::none);
+    CHECK(sample(4900,false) == Press::tap);
+    CHECK(sample(5000,true) == Press::none);
+    CHECK(sample(5100,true,.6f) == Press::none);
+    CHECK(sample(6500,false) == Press::none);
+    CHECK(sample(6700,true) == Press::none);
+    CHECK(sample(7700,false) == Press::hold);
+}
+
 void directions() {
     Detector d;
+    CHECK(!d.isArmed());
     CHECK(!d.sample(1,0,false));
     CHECK(!d.sample(0,0,false));
+    CHECK(d.isArmed());
     CHECK(!d.sample(.69f,0,false));
     CHECK(!d.sample(.71f,.71f,false));
     CHECK(d.sample(.8f,.2f,false) == Key::right);
+    CHECK(!d.isArmed());
     CHECK(!d.sample(.5f,0,false));
     CHECK(!d.sample(-1,0,false));
     CHECK(!d.sample(0,0,true));
@@ -60,6 +89,19 @@ void directions() {
 void trees() {
     Editor e;
     const auto root = e.label();
+    CHECK(e.above() == L"操作" && e.below() == L"か行");
+    Editor preview(true);
+    run(preview,"C");
+    CHECK(preview.above() == L"短点" && preview.below() == L"長点");
+    run(preview,"R");
+    CHECK(preview.selected() == L"送信" && preview.above() == L"言語切替" && preview.below() == L"変換候補変更");
+    CHECK(e.label() == root);
+    run(e,"DRU");
+    CHECK(e.above() == L"こ" && e.below() == L"か");
+    CHECK(e.language() == L"JP");
+    run(e,"RR");
+    CHECK(e.text() == L"が" && e.label() == root);
+    e = Editor();
     const std::wstring rows[] = {L"あいうえお", L"かきくけこ", L"さしすせそ", L"たちつてと",
         L"なにぬねの", L"はひふへほ", L"、。！？ー", L"まみむめも", L"やゆよ", L"らりるれろ", L"わをんっ"};
     auto verify = [&](std::string prefix, const std::wstring& letters) {
@@ -86,27 +128,105 @@ void trees() {
     }
     CHECK(alphabet.text() == L"ABCDEFGHIJKLMNOPQRSTUVWXYZ");
     Editor mix;
-    run(mix,"RRLDRULURDDDRURUUR");
+    run(mix,"RRDRULURDDDRURUR");
     CHECK(mix.text() == L"あ " && mix.label() == L"EN   A–G");
     run(mix,"RRDRRDDRRUURURC");
     CHECK(mix.text() == L"あ AHNZ");
     CHECK(run(mix,"URDR") == Effect::unavailable);
-    run(mix,"URR");
+    run(mix,"L");
     CHECK(mix.text() == L"あ AHN");
-    CHECK(run(mix,"URUR") == Effect::send);
-    CHECK(handle(Effect::send,mix,false).find(L"DRY RUN") == 0);
+    CHECK(run(mix,"URR") == Effect::send);
+    CHECK(handle(Effect::send,mix,Output::dry).find(L"DRY RUN") == 0);
     CHECK(mix.text() == L"あ AHN");
     Editor m(true);
     run(m,"CUDRUDLUUURDDDRUUUR");
     CHECK(m.text() == L"ASOS");
     CHECK(run(m,"DDDDR") == Effect::unavailable);
     CHECK(m.text() == L"ASOS");
-    CHECK(run(m,"RUR") == Effect::send);
-    run(m,"RUURRR");
+    CHECK(run(m,"RR") == Effect::send);
+    run(m,"RURRR");
     CHECK(m.text() == L"ASOSあ");
 }
 
+void editing() {
+    Editor e(false,true);
+    run(e,"LLRRRRDLRLL");
+    CHECK(e.text() == L"あ");
+    e.cancelNavigation();
+    CHECK(e.text() == L"あ");
+    Detector d;
+    d.sample(0,0,false);
+    CHECK(d.sample(-1,0,false) == Key::left);
+    CHECK(!d.sample(-1,0,false));
+    d.sample(0,0,false);
+    CHECK(d.sample(-1,0,false) == Key::left);
+    run(e,"L");
+    CHECK(e.text().empty() && run(e,"URR") == Effect::none);
+    auto& b = e.composition();
+    for(wchar_t c : std::wstring(L"きょう")) b.append(c);
+    CHECK(b.due > Buffer::Clock::now());
+    auto old = b.revision;
+    run(e,"L");
+    b.accept(old,{L"今日"});
+    CHECK(e.text() == L"きょ");
+    b.append(L'う');
+    b.accept(b.revision,{L"今日",L"京"});
+    run(e,"URDRU");
+    CHECK(e.text() == L"きょう" && e.above() == L"京");
+    run(e,"DDR");
+    CHECK(e.text() == L"京" && b.kana() == L"きょう");
+    run(e,"URDRL");
+    CHECK(e.text() == L"きょう");
+    b.accept(b.revision,{L"今日"});
+    run(e,"CRRCRR");
+    CHECK(e.text() == L"今日Aあ");
+    run(e,"LL");
+    CHECK(e.text() == L"今日" && b.pending());
+    run(e,"URDDR");
+    CHECK(e.text() == L"今日" && !b.pending());
+    run(e,"L");
+    CHECK(e.text() == L"今");
+    b.append(L'あ');
+    old = b.revision;
+    CHECK(run(e,"URR") == Effect::send);
+    b.accept(old,{L"亜"});
+    CHECK(e.text() == L"今あ");
+    e.clearText();
+    CHECK(e.text().empty() && b.live);
+    Editor m(true);
+    run(m,"CURUL");
+    CHECK(m.text() == L"E");
+    run(m,"L");
+    CHECK(m.text().empty());
+}
+
+void shortcuts() {
+    Editor e(false,true);
+    std::istringstream data("I\tうん\r\nS\tおお！\r\n");
+    e.phrases = readPhrases(data);
+    CHECK(e.phrases.size()==2);
+    std::istringstream invalid("X\tbad\n");
+    CHECK(readPhrases(invalid).empty());
+    run(e,"RRURUUR");
+    CHECK(e.inPhrases() && e.selected()==L"挿入 うん" && e.above()==L"即送 おお！");
+    run(e,"L");
+    CHECK(!e.inPhrases() && e.text()==L"あ");
+    run(e,"URUURR");
+    CHECK(e.text()==L"あうん" && e.composition().kana()==L"あ");
+    CHECK(run(e,"URUURUR")==Effect::quick);
+    CHECK(e.payload(Effect::quick)==L"おお！" && e.text()==L"あうん");
+    CHECK(handle(Effect::quick,e,Output::dry).find(L"DRY RUN")==0);
+    CHECK(run(e,"URR")==Effect::send && e.payload(Effect::send)==L"あうん");
+    Editor m(true);
+    m.phrases=e.phrases;
+    run(m,"CRUURR");
+    CHECK(m.text()==L"うん");
+    m.phrases.clear();
+    CHECK(run(m,"RUUR")==Effect::unavailable);
+}
+
 void loopback() {
+    auto packet = [](const std::wstring& s) { return osdey::packet(s,Output::post); };
     CHECK(packet(L"").empty());
     CHECK(packet(std::wstring(145,L'あ')).empty());
     CHECK(!packet(std::wstring(144,L'あ')).empty());
@@ -115,6 +235,9 @@ void loopback() {
     const auto bytes = packet(L"あA");
     const std::string expected("/chatbox/input\0\0,sTF\0\0\0\0\xe3\x81\x82" "A\0\0\0\0",32);
     CHECK(bytes == expected);
+    const auto draft = osdey::packet(L"あがA", Output::draft);
+    const std::string draftExpected("/chatbox/input\0\0,sFF\0\0\0\0\xe3\x81\x82\xe3\x81\x8c" "A\0",32);
+    CHECK(draft == draftExpected);
     WSADATA data{};
     CHECK(WSAStartup(MAKEWORD(2,2), &data) == 0);
     SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -131,6 +254,9 @@ void loopback() {
     char buf[64];
     int n = recv(s,buf,sizeof(buf),0);
     CHECK(n == 32 && std::string(buf,n) == expected);
+    CHECK(transmit(draft,ntohs(a.sin_port)));
+    n = recv(s,buf,sizeof(buf),0);
+    CHECK(n == 32 && std::string(buf,n) == draftExpected);
     closesocket(s);
     WSACleanup();
 }
@@ -138,8 +264,11 @@ void loopback() {
 int main() {
     try {
         overrides();
+        holdButton();
         directions();
         trees();
+        editing();
+        shortcuts();
         loopback();
         std::cout << "PASS: detector, trees, editing, OSC bytes and UDP loopback\n";
     } catch (const std::exception& e) {

@@ -6,7 +6,7 @@
     "/actions/left": {
       "sources": [
         {
-          "path": "/user/hand/left/input/joystick",
+          "path": "/user/hand/left/input/thumbstick",
           "mode": "joystick",
           "inputs": {
             "position": {
@@ -17,12 +17,18 @@
             }
           }
         }
+      ],
+      "haptics": [
+        {
+          "output": "/actions/left/out/pulse",
+          "path": "/user/hand/left/output/haptic"
+        }
       ]
     },
     "/actions/right": {
       "sources": [
         {
-          "path": "/user/hand/right/input/joystick",
+          "path": "/user/hand/right/input/thumbstick",
           "mode": "joystick",
           "inputs": {
             "position": {
@@ -32,6 +38,12 @@
               "output": "/actions/right/in/click"
             }
           }
+        }
+      ],
+      "haptics": [
+        {
+          "output": "/actions/right/out/pulse",
+          "path": "/user/hand/right/output/haptic"
         }
       ]
     }

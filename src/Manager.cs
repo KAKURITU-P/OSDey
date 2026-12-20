@@ -1,0 +1,422 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Text;
+using System.Windows.Forms;
+
+sealed class PhraseManager : Form {
+    readonly DataGridView grid = new DataGridView();
+    readonly string path;
+    static readonly UTF8Encoding utf8 = new UTF8Encoding(false,true);
+    static readonly string[] initial = {"I\tうん","I\tおお！","I\tなるほど","I\tありがとう！","I\tちょっと待って","I\tお疲れさま！"};
+
+    Button Make(string title,int x,int y,int width,Action act) {
+        var b = new Button {Text=title,Bounds=new Rectangle(x,y,width,40),
+            FlatStyle=FlatStyle.Flat,BackColor=Color.White};
+        b.Click += delegate { act(); };
+        Controls.Add(b);
+        return b;
+    }
+    int Current { get { return grid.CurrentCell == null ? -1 : grid.CurrentCell.RowIndex; } }
+    void Shift(int dir) {
+        grid.EndEdit();
+        int from = Current, to = from+dir;
+        if (from<0 || to<0 || to>=grid.Rows.Count) return;
+        var row = grid.Rows[from];
+        grid.Rows.RemoveAt(from);
+        grid.Rows.Insert(to,row);
+        grid.CurrentCell = row.Cells[0];
+    }
+    static void ValidateText(string text) {
+        if (String.IsNullOrWhiteSpace(text) || text.Length>144 || Array.Exists(text.ToCharArray(),Char.IsControl))
+            throw new InvalidDataException("空欄・改行は使えません。1件につき144文字以内で入力してください。");
+        utf8.GetByteCount(text);
+    }
+    public PhraseManager(string file) {
+        path=file;
+        Text="OSDey   /   定型文の管理";
+        Font=new Font("Yu Gothic UI",11);
+        StartPosition=FormStartPosition.CenterParent;
+        FormBorderStyle=FormBorderStyle.FixedDialog;
+        MaximizeBox=MinimizeBox=false;
+        BackColor=Color.FromArgb(242,247,248);
+        ForeColor=Color.FromArgb(25,43,55);
+        ClientSize=new Size(658,520);
+        Controls.Add(new Label {Text="文をクリックして編集   /   上から順に表示（最大100件）",
+            Bounds=new Rectangle(20,16,620,30)});
+        grid.Bounds=new Rectangle(20,52,618,286);
+        grid.AllowUserToAddRows=grid.AllowUserToDeleteRows=grid.AllowUserToResizeRows=false;
+        grid.RowHeadersVisible=false;
+        grid.MultiSelect=false;
+        grid.EditMode=DataGridViewEditMode.EditOnEnter;
+        grid.BackgroundColor=Color.White;
+        grid.RowTemplate.Height=34;
+        grid.Columns.Add(new DataGridViewTextBoxColumn {HeaderText="定型文",MaxInputLength=144,
+            SortMode=DataGridViewColumnSortMode.NotSortable,AutoSizeMode=DataGridViewAutoSizeColumnMode.Fill});
+        grid.Columns.Add(new DataGridViewCheckBoxColumn {HeaderText="即時送信",Width=112,
+            SortMode=DataGridViewColumnSortMode.NotSortable});
+        Controls.Add(grid);
+        string[] lines=File.Exists(path) ? File.ReadAllLines(path,utf8) : initial;
+        if (lines.Length>100) throw new InvalidDataException("定型文が100件を超えています。");
+        foreach(string line in lines) {
+            if (!line.StartsWith("I\t",StringComparison.Ordinal) && !line.StartsWith("S\t",StringComparison.Ordinal))
+                throw new InvalidDataException("定型文の保存形式が不正です。");
+            ValidateText(line.Substring(2));
+            grid.Rows.Add(line.Substring(2),line[0]=='S');
+        }
+        Make("＋ 追加",20,350,118,delegate {
+            if (grid.Rows.Count>=100) return;
+            int i=grid.Rows.Add("",false);
+            grid.CurrentCell=grid.Rows[i].Cells[0];
+            grid.Focus();
+            grid.BeginEdit(true);
+        });
+        Make("↑ 上へ",150,350,98,delegate {Shift(-1);});
+        Make("↓ 下へ",260,350,98,delegate {Shift(1);});
+        Make("削除",540,350,98,delegate {if(Current>=0) grid.Rows.RemoveAt(Current);});
+        Controls.Add(new Label {Text="標準は本文に挿入。即時送信は投稿オン時、右でその定型文だけを投稿します。",
+            Bounds=new Rectangle(20,402,620,44),ForeColor=Color.DarkRed});
+        CancelButton=Make("キャンセル",356,460,128,Close);
+        var save=Make("保存",496,460,142,delegate {
+            try { SaveList(); Close(); }
+            catch(Exception e) { MessageBox.Show(this,e.Message,"保存できません"); }
+        });
+        save.ForeColor=Color.White;
+        save.BackColor=Color.FromArgb(0,112,107);
+    }
+    void SaveList() {
+        if (!grid.EndEdit()) throw new InvalidDataException("編集中の文を確認してください。");
+        var lines=new string[grid.Rows.Count];
+        foreach(DataGridViewRow r in grid.Rows) {
+            string text=Convert.ToString(r.Cells[0].Value);
+            ValidateText(text);
+            lines[r.Index]=(Convert.ToBoolean(r.Cells[1].Value) ? "S\t" : "I\t")+text;
+        }
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try {
+            File.WriteAllLines(temp,lines,utf8);
+            if (File.Exists(path)) File.Replace(temp,path,null);
+            else File.Move(temp,path);
+        } finally { if(File.Exists(temp)) File.Delete(temp); }
+    }
+    public static bool Check() {
+        string temp=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")+".tsv");
+        try {
+            using(var f=new PhraseManager(temp)) {
+                if(f.grid.Rows.Count!=6) return false;
+                f.SaveList();
+                f.grid.Rows.Add("試験",true);
+                f.grid.CurrentCell=f.grid.Rows[6].Cells[0];
+                f.Shift(-1);
+                f.grid.Rows.RemoveAt(6);
+                f.SaveList();
+            }
+            using(var f=new PhraseManager(temp)) {
+                return f.grid.Rows.Count==6 && (string)f.grid.Rows[5].Cells[0].Value=="試験" &&
+                    (bool)f.grid.Rows[5].Cells[1].Value;
+            }
+        } finally { if(File.Exists(temp)) File.Delete(temp); }
+    }
+}
+
+sealed class Manager : Form {
+    readonly Color ink = Color.FromArgb(25, 43, 55);
+    readonly Color teal = Color.FromArgb(0, 112, 107);
+    readonly ComboBox hand, alphabet, display, delay;
+    readonly CheckBox sound, post, live;
+    readonly Label state, detail, route;
+    readonly Button run, cycle, phrases;
+    Process worker;
+    bool closing, stopping;
+    string failure;
+
+    Label Caption(string text, int x, int y, int w, int h, float size, Color color, bool bold = false) {
+        var l = new Label {
+            Text = text, Bounds = new Rectangle(x,y,w,h), ForeColor = color,
+            Font = new Font("Yu Gothic UI",size,bold ? FontStyle.Bold : FontStyle.Regular),
+            TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true
+        };
+        Controls.Add(l);
+        return l;
+    }
+
+    ComboBox Choice(string title, int x, int y, params string[] values) {
+        Caption(title,x,y,225,24,10,ink,true);
+        var c = new ComboBox { Bounds = new Rectangle(x,y+28,222,32),
+            DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = title };
+        c.Items.AddRange(values);
+        c.SelectedIndex = 0;
+        Controls.Add(c);
+        return c;
+    }
+
+    Button ActionButton(string title, int x, int w, Color color) {
+        var b = new Button { Text = title, Bounds = new Rectangle(x,495,w,46),
+            FlatStyle = FlatStyle.Flat, BackColor = color, ForeColor = Color.White };
+        b.FlatAppearance.BorderSize = 0;
+        Controls.Add(b);
+        return b;
+    }
+
+    readonly string[] anchors = {"billboard","controller","wrist","head"};
+    readonly int[][] defaults = {
+        new[] {0,12,0,27,90}, new[] {0,10,0,24,90},
+        new[] {0,5,12,19,90}, new[] {0,-20,-90,54,90}
+    };
+    readonly TrackBar[] bars = new TrackBar[5];
+    readonly Label[] readings = new Label[5];
+    readonly Timer apply = new Timer { Interval = 60 };
+    ComboBox anchor;
+    Label hint;
+    int[][] settings;
+    bool loading;
+    string Placement() {
+        int i = anchor.SelectedIndex;
+        return anchors[i] + "," + String.Join(",",settings[i]);
+    }
+    void Adjust(int index) {
+        var value = bars[index].Value;
+        readings[index].Text = value + (index == 4 ? " %" : " cm");
+        if (loading) return;
+        settings[anchor.SelectedIndex][index] = value;
+        if (worker != null && !stopping) apply.Start();
+    }
+    void LoadPlacement() {
+        int i = anchor.SelectedIndex;
+        loading = true;
+        bars[2].Maximum = i == 3 ? -20 : 50;
+        bars[2].Minimum = i == 3 ? -150 : -50;
+        for (int b=0; b<bars.Length; ++b) {
+            bars[b].Value = settings[i][b];
+            Adjust(b);
+        }
+        hint.Text = new[] {
+            "入力側の手を追い、表示面は顔を向きます。",
+            "スティックを使う手の位置と回転に追従。",
+            "手首寄りに移動し、上向きに傾けます。",
+            "視界の同じ位置に固定します。"
+        }[i];
+        loading = false;
+        if (worker != null && !stopping) apply.Start();
+    }
+    void PlacementPanel() {
+        settings = Array.ConvertAll(defaults, a => (int[])a.Clone());
+        Controls.Add(new Panel { Bounds = new Rectangle(532,32,1,508), BackColor = Color.LightGray });
+        Caption("オーバーレイ",562,24,240,36,15,ink,true);
+        anchor = Choice("追従方式",562,76,"Billboard  /  顔を向く","Controller  /  手に固定",
+                        "Wrist  /  手首","Head  /  視界に固定");
+        anchor.Width = 312;
+        hint = Caption("",562,134,322,34,10,teal);
+        string[] names = {"左右","上下","前後","表示幅","不透明度"};
+        int[] min = {-50,-50,-50,10,10};
+        int[] max = {50,50,50,80,100};
+        for (int i=0; i<bars.Length; ++i) {
+            int b = i, y = 174 + i*62;
+            Caption(names[i],562,y,155,23,10,ink,true);
+            readings[i] = Caption("",752,y,122,23,10,teal,true);
+            readings[i].TextAlign = ContentAlignment.MiddleRight;
+            bars[i] = new TrackBar { TickStyle = TickStyle.None, AutoSize = false,
+                Minimum = min[i], Maximum = max[i], Bounds = new Rectangle(554,y+24,330,32),
+                AccessibleName = names[i], SmallChange = 1, LargeChange = 5 };
+            bars[i].ValueChanged += delegate { Adjust(b); };
+            Controls.Add(bars[i]);
+        }
+        var reset = ActionButton("この方式を初期値に戻す",562,312,ink);
+        reset.Click += delegate {
+            int i = anchor.SelectedIndex;
+            settings[i] = (int[])defaults[i].Clone();
+            LoadPlacement();
+        };
+        anchor.SelectedIndexChanged += delegate { LoadPlacement(); };
+        apply.Tick += delegate {
+            apply.Stop();
+            if (worker != null && !stopping) Command("P" + Placement() + "\n");
+        };
+        LoadPlacement();
+    }
+
+    public Manager() {
+        Text = "OSDey   /   v0.1.0-Alpha4";
+        Font = new Font("Yu Gothic UI",11);
+        BackColor = Color.FromArgb(242,247,248);
+        ForeColor = ink;
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        ClientSize = new Size(906,572);
+        PlacementPanel();
+        Caption("OSDey",32,16,228,50,24,ink,true);
+        Caption("v0.1.0-Alpha4",387,26,127,30,10,teal,true);
+        state = Caption("停止中",32,77,472,34,15,teal,true);
+        detail = Caption("SteamVRを起動し、使用する手を選んでください。",32,113,472,30,10,ink);
+        hand = Choice("スティック",32,164,"右手","左手");
+        alphabet = Choice("英語入力",282,164,"Alphabet","Morse");
+        display = Choice("OSD 表示",32,240,"Compact","Full","Minimal","Hidden");
+        delay = Choice("長押し時間",282,240,"1.0 秒","0.5 秒","0.8 秒","1.5 秒","2.0 秒");
+        sound = new CheckBox { Text = "開始・終了時に振動",Checked = true,Bounds = new Rectangle(32,316,218,32) };
+        post = new CheckBox { Text = "VRChat に即時投稿",Bounds = new Rectangle(282,316,228,32) };
+        live = new CheckBox { Text = "Mozc ライブ変換", Checked = true, Bounds = new Rectangle(32,350,240,30) };
+        phrases = new Button { Text="定型文を管理", Bounds=new Rectangle(282,348,222,34),
+            BackColor=Color.White, FlatStyle=FlatStyle.Flat, ForeColor=teal };
+        phrases.Click += delegate {
+            try {
+                string file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OSDey","phrases.tsv");
+                using (var form = new PhraseManager(file)) form.ShowDialog(this);
+            } catch (Exception ex) { MessageBox.Show(this,ex.Message,"定型文を開けません"); }
+        };
+        Controls.AddRange(new Control[] {sound,post,live,phrases});
+        route = Caption("",32,380,472,32,11,teal,true);
+        post.CheckedChanged += delegate { UpdateOutput(); };
+        UpdateOutput();
+        Caption("中央で長押し   入力開始 / 待機へ戻る　　短押し   日英切替\n初期位置で左は1文字削除　送信は ↑ → →（モールスは → →）",32,412,478,60,10,ink);
+        run = ActionButton("待機を開始",32,222,teal);
+        cycle = ActionButton("表示を切り替え",282,222,ink);
+        cycle.Enabled = false;
+        run.Click += delegate { if (worker == null) StartWorker(); else StopWorker(); };
+        cycle.Click += delegate {
+            if (Command("D")) {
+                int[] next = {2,0,3,1};
+                display.SelectedIndex = next[display.SelectedIndex];
+            }
+        };
+        FormClosing += delegate(object sender, FormClosingEventArgs args) {
+            if (worker != null) {
+                args.Cancel = true;
+                closing = true;
+                StopWorker();
+            }
+        };
+    }
+    void UpdateOutput() {
+        route.Text = post.Checked ? "投稿オン   送信・即送で周囲に表示されます" : "送信オフ   練習用 / VRChat には届きません";
+        route.ForeColor = post.Checked ? Color.DarkRed : teal;
+    }
+    string Arguments() {
+        int[] ms = {1000,500,800,1500,2000};
+        return (hand.SelectedIndex == 0 ? "right" : "left") + " --managed --display " +
+            display.Text.ToLowerInvariant() + " --hold-ms " + ms[delay.SelectedIndex] +
+            (post.Checked ? " --osc" : "") + (alphabet.SelectedIndex == 1 ? " --morse" : "") +
+            (live.Checked ? "" : " --kana-only") + (sound.Checked ? "" : " --no-haptics") + " --anchor " + Placement();
+    }
+    void Busy(bool busy) {
+        foreach (Control c in new Control[] {hand,alphabet,display,delay,sound,post,live,phrases}) c.Enabled = !busy;
+        cycle.Enabled = busy;
+        run.Enabled = true;
+        if (busy) cycle.Focus();
+        run.Text = busy ? "停止して本文を消去" : "待機を開始";
+        run.BackColor = busy ? ink : teal;
+    }
+    void Report(string line) {
+        if (stopping || String.IsNullOrEmpty(line)) return;
+        if (line.Contains("NO POSE")) state.Text = "追跡待ち   Head で視界に固定できます";
+        else if (line.Contains("override OFF")) state.Text = "SteamVR の入力優先度設定がオフです";
+        else if (line.Contains("DASHBOARD")) state.Text = "一時停止中   Dashboard を閉じてください";
+        else if (line.Contains("NO AXIS")) state.Text = "スティック未検出";
+        else if (line.Contains("AXIS ONLY")) state.Text = "押し込みの割り当てを確認してください";
+        else if (line.Contains("KANA ONLY")) state.Text = "かな入力のみ   Node.js と mozc フォルダーを確認";
+        else if (line.Contains("STANDBY")) state.Text = "待機中   中央で長押しして開始";
+        else if (line.Contains("INPUT")) state.Text = "入力中   長押しで待機に戻る";
+        detail.Text = line;
+    }
+    void StartWorker() {
+        foreach (var other in Process.GetProcessesByName("osdey-vr")) {
+            using (other) {
+                if (!other.HasExited) {
+                    state.Text = "OSDey がすでに起動しています";
+                    detail.Text = "旧版はコンソールの Q で終了してから開始してください。";
+                    return;
+                }
+            }
+        }
+        string file = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"osdey-vr.exe");
+        var child = new Process();
+        child.StartInfo = new ProcessStartInfo(file,Arguments()) {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
+            RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
+        };
+        worker = child;
+        failure = "";
+        stopping = false;
+        Busy(true);
+        state.Text = "SteamVR に接続中";
+        detail.Text = hand.Text + "  /  " + display.Text;
+        child.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) {
+            if (e.Data != null && !IsDisposed)
+                BeginInvoke((Action)delegate { if (worker == child) Report(e.Data); });
+        };
+        child.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) {
+            if (e.Data != null) failure = e.Data;
+        };
+        try {
+            child.Start();
+            child.BeginOutputReadLine();
+            child.BeginErrorReadLine();
+            System.Threading.Tasks.Task.Factory.StartNew(delegate {
+                child.WaitForExit();
+                BeginInvoke((Action)delegate {
+                    int exit = child.ExitCode;
+                    child.Dispose();
+                    worker = null;
+                    Busy(false);
+                    state.Text = exit == 0 ? "停止中" : "起動または接続に失敗";
+                    detail.Text = exit == 0 ? "待機を開始できます。" : failure + " (" + exit + ")";
+                    if (closing) Close();
+                });
+            });
+        } catch (Exception e) {
+            child.Dispose();
+            worker = null;
+            Busy(false);
+            state.Text = "起動できません";
+            detail.Text = e.Message;
+        }
+    }
+    bool Command(string key) {
+        if (worker == null || worker.HasExited) return false;
+        try {
+            byte[] bytes = Encoding.ASCII.GetBytes(key);
+            worker.StandardInput.BaseStream.Write(bytes,0,bytes.Length);
+            worker.StandardInput.BaseStream.Flush();
+            return true;
+        } catch (IOException) { return false; }
+    }
+    void StopWorker() {
+        if (stopping) return;
+        stopping = true;
+        cycle.Enabled = run.Enabled = false;
+        state.Text = "停止中…";
+        Command("Q");
+    }
+    [STAThread]
+    static int Main(string[] args) {
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        using (var window = new Manager()) {
+            if (args.Length == 1 && args[0] == "--check") {
+                if (window.Arguments() != "right --managed --display compact --hold-ms 1000 --anchor billboard,0,12,0,27,90") return 1;
+                if (!PhraseManager.Check()) return 7;
+                window.live.Checked = false;
+                if (!window.Arguments().Contains("--kana-only")) return 4;
+                window.live.Checked = true;
+                window.post.Checked = true;
+                window.hand.SelectedIndex = 1;
+                window.display.SelectedIndex = 1;
+                if (window.Arguments() != "left --managed --display full --hold-ms 1000 --osc --anchor billboard,0,12,0,27,90") return 2;
+                window.anchor.SelectedIndex = 3;
+                if (window.Placement() != "head,0,-20,-90,54,90") return 4;
+                window.bars[2].Value = -75;
+                window.anchor.SelectedIndex = 2;
+                if (window.Placement() != "wrist,0,5,12,19,90") return 5;
+                window.anchor.SelectedIndex = 3;
+                if (window.Placement() != "head,0,-20,-75,54,90") return 6;
+                window.Report("L INPUT / POST");
+                return window.state.Text.StartsWith("入力中") ? 0 : 3;
+            }
+            Application.Run(window);
+        }
+        return 0;
+    }
+}

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(OSDey LANGUAGES CXX)
+project(OSDey VERSION 0.1.0 LANGUAGES CXX)
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Phase 0 requires x64 Windows")
 endif()
@@ -39,9 +39,37 @@ if(OSDEY_VR)
   openvr_file(bin/win64/openvr_api.dll bab8ac6ef64e68a9ca53315b0014d131088584b2efdfa6db511d67ec03cfcb4a)
   openvr_file(lib/win64/openvr_api.lib a0bf57c5920f569e8d21ab3e5bc95bac4b73e2016217f8b5b93495a2a7197bbb)
   openvr_file(LICENSE f56ff606104d4ef18e617921a75c73ad73b5a1a1d70c69590c29de16919e04ad)
-  add_executable(osdey-vr src/vr.cpp src/osd.cpp)
+  add_executable(overlay-check tests/overlay.cpp src/osd.cpp)
+  target_include_directories(overlay-check PRIVATE src)
+  target_include_directories(overlay-check SYSTEM PRIVATE "${sdk}")
+  target_link_libraries(overlay-check PRIVATE d3d11 dxgi gdi32)
+  add_test(NAME overlay-refresh COMMAND overlay-check)
+  add_executable(placement-check tests/placement.cpp)
+  target_include_directories(placement-check PRIVATE src)
+  target_include_directories(placement-check SYSTEM PRIVATE "${sdk}")
+  add_test(NAME placement COMMAND placement-check)
+  include(cmake/mozc.cmake)
+  add_executable(osdey-vr src/vr.cpp src/osd.cpp src/mozc.cpp)
+  find_program(CSC_EXECUTABLE csc.exe
+    PATHS "$ENV{WINDIR}/Microsoft.NET/Framework64/v4.0.30319" REQUIRED)
+  set(manager "${CMAKE_CURRENT_BINARY_DIR}/OSDey-Manager.exe")
+  file(TO_NATIVE_PATH "${manager}" native_manager)
+  file(TO_NATIVE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/src/Manager.cs" manager_source)
+  add_custom_command(OUTPUT "${manager}"
+    COMMAND "${CSC_EXECUTABLE}" /nologo /target:winexe /platform:x64 /codepage:65001
+      /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll
+      "/out:${native_manager}" "${manager_source}"
+    DEPENDS src/Manager.cs VERBATIM)
+  add_custom_target(manager_app ALL DEPENDS "${manager}")
+  add_dependencies(manager_app osdey-vr)
+  add_test(NAME manager-options COMMAND "${manager}" --check)
+  install(TARGETS osdey-vr RUNTIME DESTINATION .)
+  install(FILES "${manager}" "${sdk}/openvr_api.dll" LICENSE DESTINATION .)
+  install(FILES "${sdk}/LICENSE" DESTINATION . RENAME OpenVR-LICENSE)
+  install(FILES docs/alpha4.md DESTINATION . RENAME README.txt)
+  install(DIRECTORY actions DESTINATION .)
   target_include_directories(osdey-vr SYSTEM PRIVATE "${sdk}")
-  target_link_libraries(osdey-vr PRIVATE core gdi32 "${sdk}/openvr_api.lib")
+  target_link_libraries(osdey-vr PRIVATE core d3d11 dxgi gdi32 "${sdk}/openvr_api.lib")
   add_custom_command(TARGET osdey-vr POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${sdk}/openvr_api.dll" "$<TARGET_FILE_DIR:osdey-vr>"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${sdk}/LICENSE" "$<TARGET_FILE_DIR:osdey-vr>/OpenVR-LICENSE"
