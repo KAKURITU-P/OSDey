@@ -72,6 +72,7 @@ class Editor {
     Effect select();
 public:
     std::vector<Phrase> phrases;
+    bool openPhrases();
     bool inPhrases() const { return browsing; }
     const std::wstring& payload(Effect effect) const {
         return effect == Effect::quick ? outgoing : text();
@@ -81,6 +82,7 @@ public:
     Buffer& composition() { return buffer; }
     bool choosing() const { return buffer.selecting; }
     Effect step(Key key);
+    std::wstring inputLanguage() const;
     std::wstring language() const;
     std::wstring label() const;
     std::wstring selected() const { return item(cursor); }

@@ -125,7 +125,8 @@ sealed class Manager : Form {
     readonly Color ink = Color.FromArgb(25, 43, 55);
     readonly Color teal = Color.FromArgb(0, 112, 107);
     readonly ComboBox hand, alphabet, display, delay;
-    readonly CheckBox sound, post, live;
+    readonly CheckBox sound, post, live, shortcut, typing;
+    static readonly string Preferences = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OSDey","preferences-v1.txt");
     readonly Label state, detail, route;
     readonly Button run, cycle, phrases;
     Process worker;
@@ -238,7 +239,7 @@ sealed class Manager : Form {
     }
 
     public Manager() {
-        Text = "OSDey   /   v0.1.0-Alpha4";
+        Text = "OSDey   /   v0.1.0-Alpha6";
         Font = new Font("Yu Gothic UI",11);
         BackColor = Color.FromArgb(242,247,248);
         ForeColor = ink;
@@ -248,7 +249,7 @@ sealed class Manager : Form {
         ClientSize = new Size(906,572);
         PlacementPanel();
         Caption("OSDey",32,16,228,50,24,ink,true);
-        Caption("v0.1.0-Alpha4",387,26,127,30,10,teal,true);
+        Caption("v0.1.0-Alpha6",387,26,127,30,10,teal,true);
         state = Caption("停止中",32,77,472,34,15,teal,true);
         detail = Caption("SteamVRを起動し、使用する手を選んでください。",32,113,472,30,10,ink);
         hand = Choice("スティック",32,164,"右手","左手");
@@ -267,10 +268,13 @@ sealed class Manager : Form {
             } catch (Exception ex) { MessageBox.Show(this,ex.Message,"定型文を開けません"); }
         };
         Controls.AddRange(new Control[] {sound,post,live,phrases});
-        route = Caption("",32,380,472,32,11,teal,true);
+        shortcut = new CheckBox { Text="2回押しで定型文", Checked=true, Bounds=new Rectangle(32,385,240,30) };
+        typing = new CheckBox { Text="入力中を通知（投稿時）", Bounds=new Rectangle(282,385,248,30) };
+        Controls.AddRange(new Control[] {shortcut,typing});
+        route = Caption("",32,418,490,30,10,teal,true);
         post.CheckedChanged += delegate { UpdateOutput(); };
         UpdateOutput();
-        Caption("中央で長押し   入力開始 / 待機へ戻る　　短押し   日英切替\n初期位置で左は1文字削除　送信は ↑ → →（モールスは → →）",32,412,478,60,10,ink);
+        Caption("中央で長押し   入力開始 / 待機へ戻る　　短押し   日英切替\n初期位置で左は1文字削除　送信は ↑ → →（モールスは → →）",32,448,498,44,9,ink);
         run = ActionButton("待機を開始",32,222,teal);
         cycle = ActionButton("表示を切り替え",282,222,ink);
         cycle.Enabled = false;
@@ -289,6 +293,48 @@ sealed class Manager : Form {
             }
         };
     }
+    void SavePrefs(string file) {
+        // Never persist posting permission or text.
+        var data = new System.Collections.Generic.List<int> {
+            hand.SelectedIndex, alphabet.SelectedIndex, display.SelectedIndex, delay.SelectedIndex,
+            anchor.SelectedIndex, sound.Checked?1:0, live.Checked?1:0, shortcut.Checked?1:0, typing.Checked?1:0
+        };
+        foreach (int[] row in settings) data.AddRange(row);
+        Directory.CreateDirectory(Path.GetDirectoryName(file));
+        string tmp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try {
+            File.WriteAllText(tmp,String.Join(",",data));
+            if(File.Exists(file)) File.Replace(tmp,file,null);
+            else File.Move(tmp,file);
+        } finally { if(File.Exists(tmp)) File.Delete(tmp); }
+    }
+    bool LoadPrefs(string file) {
+        if(!File.Exists(file)) return true;
+        int[] values;
+        try {
+            if(new FileInfo(file).Length>1024) return false;
+            values=Array.ConvertAll(File.ReadAllText(file).Split(','),s=>Int32.Parse(s));
+        } catch(Exception) { return false; }
+        if(values.Length!=9+settings.Length*bars.Length) return false;
+        ComboBox[] fields={hand,alphabet,display,delay,anchor};
+        CheckBox[] flags={sound,live,shortcut,typing};
+        for(int i=0;i<9;i++)
+            if(values[i]<0 || values[i]>=(i<5 ? fields[i].Items.Count : 2)) return false;
+        var next=Array.ConvertAll(defaults,a=>(int[])a.Clone());
+        int k=9;
+        for(int i=0;i<next.Length;i++) for(int b=0;b<bars.Length;b++){
+            int v=values[k++];
+            int min=b==2 ? (i==3 ? -150 : -50) : bars[b].Minimum;
+            int max=b==2 ? (i==3 ? -20 : 50) : bars[b].Maximum;
+            if(v<min || v>max) return false;
+            next[i][b]=v;
+        }
+        settings=next;
+        for(int i=0;i<fields.Length;i++) fields[i].SelectedIndex=values[i];
+        for(int i=0;i<flags.Length;i++) flags[i].Checked=values[5+i]!=0;
+        LoadPlacement();
+        return true;
+    }
     void UpdateOutput() {
         route.Text = post.Checked ? "投稿オン   送信・即送で周囲に表示されます" : "送信オフ   練習用 / VRChat には届きません";
         route.ForeColor = post.Checked ? Color.DarkRed : teal;
@@ -298,10 +344,11 @@ sealed class Manager : Form {
         return (hand.SelectedIndex == 0 ? "right" : "left") + " --managed --display " +
             display.Text.ToLowerInvariant() + " --hold-ms " + ms[delay.SelectedIndex] +
             (post.Checked ? " --osc" : "") + (alphabet.SelectedIndex == 1 ? " --morse" : "") +
+            (post.Checked && typing.Checked ? " --typing" : "") + (shortcut.Checked ? "" : " --no-double-click") +
             (live.Checked ? "" : " --kana-only") + (sound.Checked ? "" : " --no-haptics") + " --anchor " + Placement();
     }
     void Busy(bool busy) {
-        foreach (Control c in new Control[] {hand,alphabet,display,delay,sound,post,live,phrases}) c.Enabled = !busy;
+        foreach (Control c in new Control[] {hand,alphabet,display,delay,sound,post,live,phrases,shortcut,typing}) c.Enabled = !busy;
         cycle.Enabled = busy;
         run.Enabled = true;
         if (busy) cycle.Focus();
@@ -412,9 +459,29 @@ sealed class Manager : Form {
                 if (window.Placement() != "wrist,0,5,12,19,90") return 5;
                 window.anchor.SelectedIndex = 3;
                 if (window.Placement() != "head,0,-20,-75,54,90") return 6;
+                string temp=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")+".txt");
+                try {
+                    window.shortcut.Checked=false;
+                    window.typing.Checked=true;
+                    window.SavePrefs(temp);
+                    using(var restored=new Manager()) {
+                        if(!restored.LoadPrefs(temp) || restored.post.Checked || restored.Arguments().Contains("--typing")
+                           || !restored.Arguments().Contains("--no-double-click") || restored.Placement()!=window.Placement()
+                           || restored.hand.SelectedIndex!=1 || restored.display.SelectedIndex!=1) return 8;
+                        restored.post.Checked=true;
+                        if(!restored.Arguments().Contains("--typing")) return 9;
+                        File.WriteAllText(temp,"bad");
+                        if(restored.LoadPrefs(temp)) return 10;
+                    }
+                } finally { if(File.Exists(temp)) File.Delete(temp); }
                 window.Report("L INPUT / POST");
                 return window.state.Text.StartsWith("入力中") ? 0 : 3;
             }
+            if(!window.LoadPrefs(Preferences)) window.detail.Text="設定を読み込めないため初期値で起動しました。";
+            window.FormClosed += delegate {
+                try { window.SavePrefs(Preferences); }
+                catch(Exception ex) { MessageBox.Show(ex.Message,"設定を保存できません"); }
+            };
             Application.Run(window);
         }
         return 0;

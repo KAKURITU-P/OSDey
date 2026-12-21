@@ -56,7 +56,7 @@ bool overrideEnabled() {
 enum class Display { full, compact, minimal, hidden };
 
 int run(const std::string& side, bool morse, Output mode, bool allowTest, Display display, bool diag,
-        int holdMs, bool haptics, bool managed, bool live, bool raw, Placement placement) {
+        int holdMs, bool haptics, bool managed, bool live, bool raw, bool shortcuts, bool showTyping, Placement placement) {
     wchar_t path[32768];
     const auto n = GetModuleFileNameW(nullptr,path,32768);
     if (!n || n >= 32768) throw std::runtime_error("Executable path unavailable");
@@ -140,11 +140,16 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
     OverrideTrial trial;
     HoldButton hold;
     const bool legacy = diag || allowTest;
+    Typing typing;
+    bool fromStandby = false;
     bool editing = false;
+    std::optional<WaitForNeutral> afterSend;
     bool shown = false;
     auto setEditing = [&](bool enable) {
         active.nPriority = enable ? k_nActionSetOverlayGlobalPriorityMin : 0;
         check(input->UpdateActionState(&active,sizeof(active),1),"change priority");
+        fromStandby = false;
+        afterSend.reset();
         editing = enable;
         hold = {};
         detector = {};
@@ -157,6 +162,7 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
     std::wstring report;
     const std::wstring hand = side == "left" ? L"L " : L"R ";
     std::wstring last, notice;
+    auto noticeUntil = Clock::time_point::min();
     while (!stopping) {
         VREvent_t event{};
         while (system->PollNextEvent(&event,sizeof(event))) {
@@ -227,37 +233,67 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
         clickAvailable = button.bActive;
         const bool pressed = clickAvailable && button.bState;
         if (!clickAvailable) trial.cancel();
+        bool activity = false;
+        bool endTyping = false;
         if (!legacy) {
             const bool available = ready && clickAvailable;
-            const auto press = available
-                ? hold.sample(Clock::now(),stick.x,stick.y,pressed,std::chrono::milliseconds(holdMs))
+            const auto press = available && !afterSend
+                ? hold.gesture(Clock::now(),stick.x,stick.y,pressed,std::chrono::milliseconds(holdMs),shortcuts && !editor.phrases.empty())
                 : Press::none;
             if (!available || (editing && !allowed)) {
                 if (editing) setEditing(false);
                 hold = {};
                 notice.clear();
+            } else if (afterSend) {
+                if (afterSend->ready(Clock::now(),stick.x,stick.y,pressed)) setEditing(false);
             } else if (press == Press::hold) {
                 if (editing || overrideEnabled()) {
                     setEditing(!editing);
                     notice.clear();
                 } else {
                     notice = L"SteamVR override OFF";
+                    noticeUntil = Clock::now() + std::chrono::milliseconds(1500);
+                    vibrate(false);
+                }
+            } else if (press == Press::twice) {
+                if (editing || overrideEnabled()) {
+                    if (!editing) {
+                        setEditing(true);
+                        fromStandby = true;
+                    }
+                    detector = {};
+                    editor.openPhrases();
+                    notice.clear();
+                } else {
+                    notice = L"SteamVR override OFF";
+                    noticeUntil = Clock::now() + std::chrono::milliseconds(1500);
                     vibrate(false);
                 }
             } else if (editing) {
-                auto key = detector.sample(stick.x,stick.y,pressed);
-                if (press == Press::tap) key = Key::click;
-                else if (key == Key::click) key.reset();
-                if (key) {
+                const auto key = detector.sample(stick.x,stick.y,pressed);
+                if (press == Press::tap) {
+                    editor.step(Key::click);
+                    fromStandby = false;
+                    notice.clear();
+                }
+                if (key && fromStandby && *key == Key::left) {
+                    setEditing(false);
+                    notice.clear();
+                } else if (key && *key != Key::click) {
+                    const bool phrase = editor.inPhrases();
                     const auto effect = editor.step(*key);
+                    if (!editor.inPhrases()) fromStandby = false;
+                    endTyping = effect == Effect::send || effect == Effect::quick;
+                    activity = !endTyping && (!phrase || *key == Key::right);
                     bool sent = false;
                     notice = handle(effect,editor,mode,&sent);
+                    noticeUntil = Clock::now() + std::chrono::milliseconds(1500);
                     if (effect == Effect::quick) {
-                        if (sent && editor.text().empty()) setEditing(false);
+                        if (sent && editor.text().empty()) afterSend.emplace();
                     } else if (sent || (effect == Effect::send && mode == Output::dry &&
                                  !packet(editor.text(), mode).empty())) {
                         if (sent && mode == Output::post) editor.clearText();
-                        setEditing(false);
+                        afterSend.emplace();
                     }
                 }
             }
@@ -269,7 +305,9 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
         } else if (auto key = detector.sample(stick.x,stick.y,pressed)) {
             const auto effect = editor.step(*key);
             notice = handle(effect,editor,mode);
+            noticeUntil = Clock::now() + std::chrono::milliseconds(1500);
         }
+        typing.update(Clock::now(), showTyping && mode == Output::post && editing && !endTyping && !afterSend, activity);
         mozc.update(editor.composition());
         if (!mozc.available()) editor.composition().live = false;
         std::wstring status = hand;
@@ -282,22 +320,26 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
         if (texture.usesRaw()) status += L" / RAW";
         if (live && !diag && !mozc.available()) status += L" / KANA ONLY";
         else if (editor.composition().pending()) status += L" / 未確定";
-        const bool requested = (legacy || editing) && display != Display::hidden;
+        const bool showingNotice = !notice.empty() && Clock::now() < noticeUntil;
+        const bool requested = display != Display::hidden &&
+            (legacy || editing || (showingNotice && ready && clickAvailable));
         const bool visible = requested && placeOverlay(stick.activeOrigin);
         if (requested && !visible) status += L" / NO POSE";
         if (!visible && shown) {
             check(osd->HideOverlay(id),"HideOverlay");
             shown = false;
         }
-        auto label = display == Display::minimal && !editor.inPhrases() ? editor.language() : editor.label();
+        const auto reading = editor.choosing() && display != Display::minimal
+            ? editor.composition().kana() : std::wstring{};
+        auto label = editor.inPhrases() || editor.choosing() ? editor.selected() : editor.label();
+        if (display == Display::minimal && !editor.inPhrases()) label = editor.language();
         const bool full = display == Display::full;
         Neighbors neighbors;
         if (full) {
-            status += L"   " + editor.language();
             label = editor.selected();
             neighbors = {editor.above(), editor.below()};
         }
-        if (!notice.empty()) label = notice;
+        const auto header = editor.inputLanguage() + L"   " + (showingNotice ? notice : status);
         if (diag && Clock::now() >= nextReport) {
             nextReport = Clock::now() + std::chrono::milliseconds(100);
             auto percent = [](float v) { return std::to_wstring(int(v * 100)); };
@@ -305,16 +347,17 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
                    + L" C=" + (clickAvailable ? (pressed ? L"1" : L"0") : L"-")
                    + (detector.isArmed() ? L" READY" : L" WAIT");
         }
-        auto current = status + L"\n" + label + L"\n" + editor.text() + report;
+        auto current = status + L"\n" + header + L"\n" + label + L"\n" + editor.text() + report + L"\n" + reading;
         if (full) current += L"\n" + neighbors.above + L"\n" + neighbors.below;
         if (current != last || (visible && !shown)) {
             std::cout << utf8(status) << " | " << utf8(editor.inPhrases() ? L"定型文" : editor.choosing() ? L"候補" : label);
+            if (showingNotice) std::cout << " | " << utf8(notice);
             if (diag) std::cout << " | " << utf8(report);
             std::cout << std::endl;
             if (visible) {
                 const bool minimal = display == Display::minimal && ready && !test && !diag;
-                auto& pixels = render(minimal ? L"" : status,label,diag ? report : editor.text(),
-                                     full ? &neighbors : nullptr);
+                auto& pixels = render(minimal && !showingNotice ? L"" : header,label,diag ? report : editor.text(),
+                                     full ? &neighbors : nullptr,reading);
                 check(texture.submit(system,osd,id,pixels,full ? fullHeight : height),"Overlay texture");
                 if (!shown) check(osd->ShowOverlay(id),"ShowOverlay");
                 shown = true;
@@ -361,6 +404,7 @@ int main(int argc,char** argv) {
         Display display = Display::compact;
         Placement placement;
         int holdMs = 1000;
+        bool shortcuts = true, showTyping = false;
         bool managed = false, haptics = true, live = true, raw = false;
         for (int i=1; i<argc; ++i) {
             std::string arg = argv[i];
@@ -368,6 +412,8 @@ int main(int argc,char** argv) {
             else if (arg == "--raw-overlay") raw=true;
             else if (arg == "--kana-only") live=false;
             else if (arg == "--morse") morse=true;
+            else if (arg == "--typing") showTyping=true;
+            else if (arg == "--no-double-click") shortcuts=false;
             else if (arg == "--osc" && mode == Output::dry) mode = Output::post;
             else if (arg == "--draft" && mode == Output::dry) mode = Output::draft;
             else if (arg == "--allow-test") test=true;
@@ -403,7 +449,7 @@ int main(int argc,char** argv) {
             std::cerr << "OSDey is already running or unavailable.\n";
             return 3;
         }
-        return run(side,morse,mode,test,display,diag,holdMs,haptics,managed,live,raw,placement);
+        return run(side,morse,mode,test,display,diag,holdMs,haptics,managed,live,raw,shortcuts,showTyping,placement);
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

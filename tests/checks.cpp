@@ -63,6 +63,39 @@ void holdButton() {
     CHECK(sample(7700,false) == Press::hold);
 }
 
+void gestures() {
+    using namespace std::chrono;
+    HoldButton h;
+    auto at=[&](int ms,bool pressed=false,float x=0,bool enabled=true){
+        return h.gesture(steady_clock::time_point{}+milliseconds(ms),x,0,pressed,seconds(1),enabled);
+    };
+    CHECK(at(0)==Press::none && at(10,true)==Press::none && at(70)==Press::none);
+    CHECK(at(369)==Press::none && at(370)==Press::tap);
+    CHECK(at(500,true)==Press::none && at(550)==Press::none);
+    CHECK(at(810,true)==Press::none && at(920)==Press::twice && at(930)==Press::none);
+    CHECK(at(1000,true)==Press::none && at(1100)==Press::none);
+    CHECK(at(1150,false,.8f)==Press::tap && at(1160)==Press::none);
+    CHECK(at(1200,true)==Press::none && at(1300)==Press::none);
+    CHECK(at(1400,true)==Press::none && at(2400,true)==Press::hold && at(2450)==Press::none);
+    CHECK(at(2500,true,0,false)==Press::none && at(2590,false,0,false)==Press::tap);
+    CHECK(at(3000,true)==Press::none && at(3100)==Press::none);
+    h={};
+    CHECK(at(3500)==Press::none);
+}
+
+void releaseAfterSend() {
+    using namespace std::chrono;
+    WaitForNeutral release;
+    auto ready = [&](int ms,float x,bool pressed=false) {
+        return release.ready(steady_clock::time_point{}+milliseconds(ms),x,0,pressed);
+    };
+    CHECK(!ready(0,1) && !ready(500,1));
+    CHECK(!ready(510,0) && !ready(559,0));
+    CHECK(!ready(560,1));
+    CHECK(!ready(700,0,true) && !ready(710,0));
+    CHECK(ready(760,0));
+}
+
 void directions() {
     Detector d;
     CHECK(!d.isArmed());
@@ -207,8 +240,10 @@ void shortcuts() {
     CHECK(e.phrases.size()==2);
     std::istringstream invalid("X\tbad\n");
     CHECK(readPhrases(invalid).empty());
-    run(e,"RRURUUR");
-    CHECK(e.inPhrases() && e.selected()==L"挿入 うん" && e.above()==L"即送 おお！");
+    run(e,"RR");
+    CHECK(e.openPhrases() && e.inPhrases() && e.text()==L"あ");
+    run(e,"LURUUR");
+    CHECK(e.inPhrases() && e.selected()==L"→ 挿入 うん" && e.above()==L"→ 即送 おお！");
     run(e,"L");
     CHECK(!e.inPhrases() && e.text()==L"あ");
     run(e,"URUURR");
@@ -257,6 +292,36 @@ void loopback() {
     CHECK(transmit(draft,ntohs(a.sin_port)));
     n = recv(s,buf,sizeof(buf),0);
     CHECK(n == 32 && std::string(buf,n) == draftExpected);
+    const auto start=std::chrono::steady_clock::time_point{};
+    auto checkTyping=[&](bool on){
+        int count=recv(s,buf,sizeof(buf),0);
+        CHECK(count==20 && std::string(buf,20)==std::string(on ? "/chatbox/typing\0,T\0\0" : "/chatbox/typing\0,F\0\0",20));
+    };
+    auto quiet=[&]{
+        u_long pending=0;
+        CHECK(ioctlsocket(s,FIONREAD,&pending)==0 && !pending);
+    };
+    {
+        Typing t(ntohs(a.sin_port));
+        t.update(start,false,true);
+        quiet();
+        t.update(start,true,true);
+        checkTyping(true);
+        t.update(start+std::chrono::seconds(3),true,true);
+        t.update(start+std::chrono::seconds(6),true,false);
+        quiet();
+        t.update(start+std::chrono::seconds(8),true,false);
+        checkTyping(false);
+        t.update(start+std::chrono::seconds(9),true,true);
+        checkTyping(true);
+        t.update(start+std::chrono::seconds(10),false,false);
+        checkTyping(false);
+        t.update(start+std::chrono::seconds(11),true,false);
+        quiet();
+        t.update(start+std::chrono::seconds(12),true,true);
+        checkTyping(true);
+    }
+    checkTyping(false);
     closesocket(s);
     WSACleanup();
 }
@@ -265,6 +330,8 @@ int main() {
     try {
         overrides();
         holdButton();
+        gestures();
+        releaseAfterSend();
         directions();
         trees();
         editing();

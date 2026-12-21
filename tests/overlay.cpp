@@ -2,6 +2,13 @@
 #include <algorithm>
 using namespace osdey;
 int main() {
+    Neighbors examples{L"きょう",L"京"};
+    auto& preview = render(L"JP   POST",L"今日",std::wstring(40,L'あ'),&examples,L"きょう");
+    auto painted = [&](int top,int bottom) {
+        return std::any_of(preview.begin()+width*top,preview.begin()+width*bottom,
+                           [](auto p){return p != 0xff000000u;});
+    };
+    if (!painted(216,245) || !painted(248,280) || !painted(280,312)) return 5;
     OverlayTexture textures;
     if (!textures.init(-1,true)) return 1;
     Neighbors neighbors{L"操作",L"か行"};

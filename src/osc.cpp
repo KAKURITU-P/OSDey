@@ -51,6 +51,20 @@ bool transmit(const std::string& bytes, unsigned short port) {
     return ok;
 }
 
+std::string typingPacket(bool on) {
+    std::string data("/chatbox/typing\0",16);
+    data.append(on ? ",T\0\0" : ",F\0\0",4);
+    return data;
+}
+
+void Typing::update(Clock::time_point now, bool eligible, bool activity) {
+    if (eligible && activity) until = now + std::chrono::seconds(5);
+    const bool target = eligible && (active || activity) && now < until;
+    if (target == active) return;
+    const bool sent = transmit(typingPacket(target),port);
+    active = target && sent;
+}
+
 std::wstring handle(Effect effect, const Editor& editor, Output mode, bool* accepted) {
     if (accepted) *accepted = false;
     if (effect == Effect::unavailable) return L"未対応 / 無効な符号";

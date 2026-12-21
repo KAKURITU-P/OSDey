@@ -183,6 +183,10 @@ int Editor::count() const {
 wstring Editor::language() const {
     if (browsing) return L"定型文";
     if (choosing()) return L"候補";
+    return inputLanguage();
+}
+
+wstring Editor::inputLanguage() const {
     return !english ? L"JP" : morse ? L"Morse" : L"EN";
 }
 
@@ -203,7 +207,7 @@ wstring Editor::below() const {
 
 wstring Editor::item(int index) const {
     const auto& rows = english ? latin : kana;
-    if (browsing) return (phrases[index].immediate ? L"即送 " : L"挿入 ") + phrases[index].text;
+    if (browsing) return (phrases[index].immediate ? L"→ 即送 " : L"→ 挿入 ") + phrases[index].text;
     if (choosing()) return buffer.option(index);
     if (operations()) return commands[index];
     if (english && morse) {
@@ -216,6 +220,14 @@ wstring Editor::item(int index) const {
     if (branch >= 0) return wstring(1,r.extra[branch].letters[index]);
     if (index < int(r.letters.size())) return wstring(1,r.letters[index]);
     return r.extra[index - r.letters.size()].name;
+}
+
+bool Editor::openPhrases() {
+    if (phrases.empty()) return false;
+    reset();
+    row = int((english ? latin : kana).size());
+    browsing = true;
+    return true;
 }
 
 Effect Editor::select() {
@@ -252,12 +264,8 @@ Effect Editor::select() {
             break;
         case 3: buffer.append(L' '); break;
         case 4:
-            if (phrases.empty()) result = Effect::unavailable;
-            else {
-                browsing = true;
-                cursor = 0;
-                return result;
-            }
+            if (openPhrases()) return result;
+            result = Effect::unavailable;
             break;
         case 5: english = !english; break;
         default: result = Effect::unavailable;
