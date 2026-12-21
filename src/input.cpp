@@ -54,7 +54,7 @@ std::optional<Key> Detector::sample(float x,float y,bool pressed,bool allowRepea
     }
     if (!held) return {};
     const float along = *held == Key::up ? y : -y;
-    if (pressed || !std::isfinite(x) || !std::isfinite(y) || along < 0.55f || along-std::abs(x) < 0.15f) {
+    if (pressed || !std::isfinite(x) || !std::isfinite(y) || along < repeatThreshold || along-std::abs(x) < dominanceMargin) {
         held.reset();
         return {};
     }
@@ -70,15 +70,15 @@ std::optional<Key> Detector::detect(float x,float y,bool pressed) {
         armed = false;
         return {};
     }
-    const bool neutral = std::hypot(x,y) <= 0.30f;
+    const bool neutral = std::hypot(x,y) <= neutralRadius;
     if (pressed) {
         const bool accept = armed && neutral;
         armed = false;
         if (accept) return Key::click;
     } else if (neutral) {
         armed = true;
-    } else if (armed && std::max(ax,ay) >= 0.70f) {
-        if (std::abs(ax-ay) < 0.15f) return {};
+    } else if (armed && std::max(ax,ay) >= directionThreshold) {
+        if (std::abs(ax-ay) < dominanceMargin) return {};
         armed = false;
         if (ax > ay) return x > 0 ? Key::right : Key::left;
         return y > 0 ? Key::up : Key::down;

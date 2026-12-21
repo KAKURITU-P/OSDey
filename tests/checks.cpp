@@ -51,7 +51,9 @@ void holdButton() {
     CHECK(sample(1501,false) == Press::none);
     CHECK(sample(1600,true) == Press::none);
     CHECK(sample(2599,true) == Press::none);
+    CHECK(button.progress(steady_clock::time_point{}+milliseconds(2599),seconds(1))==999);
     CHECK(sample(2600,true) == Press::hold);
+    CHECK(button.progress(steady_clock::time_point{}+milliseconds(2600),seconds(1))==-1);
     CHECK(sample(4600,true) == Press::none);
     CHECK(sample(4700,false) == Press::none);
     CHECK(sample(4800,true) == Press::none);

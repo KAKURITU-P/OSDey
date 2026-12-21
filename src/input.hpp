@@ -11,6 +11,10 @@ enum class Effect { none, send, quick, unavailable };
 class Detector {
 public:
     using Clock = std::chrono::steady_clock;
+    static constexpr float neutralRadius = 0.30f;
+    static constexpr float directionThreshold = 0.70f;
+    static constexpr float dominanceMargin = 0.15f;
+    static constexpr float repeatThreshold = 0.55f;
 private:
     bool armed = false;
     std::optional<Key> held;

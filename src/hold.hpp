@@ -1,5 +1,7 @@
 #pragma once
+#include "input.hpp"
 #include <chrono>
+#include <algorithm>
 #include <cmath>
 
 namespace osdey {
@@ -10,7 +12,7 @@ class WaitForNeutral {
     Clock::time_point since = Clock::time_point::max();
 public:
     bool ready(Clock::time_point now, float x, float y, bool pressed) {
-        if (pressed || !(std::hypot(x,y) <= 0.30f)) {
+        if (pressed || !(std::hypot(x,y) <= Detector::neutralRadius)) {
             since = Clock::time_point::max();
             return false;
         }
@@ -29,6 +31,12 @@ class HoldButton {
     bool pending = false;
     bool second = false;
 public:
+    int progress(Clock::time_point now,std::chrono::milliseconds threshold) const {
+        if (state != State::down || threshold.count() <= 0) return -1;
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now-start).count();
+        return int(std::clamp<decltype(elapsed)>(elapsed*1000/threshold.count(),0,1000));
+    }
+
     Press gesture(Clock::time_point now, float x, float y, bool down,
                   std::chrono::milliseconds threshold, bool shortcut) {
         auto event = sample(now,x,y,down,threshold);
@@ -55,7 +63,7 @@ public:
     }
     Press sample(Clock::time_point now, float x, float y, bool down,
                  std::chrono::milliseconds threshold) {
-        if (!(std::hypot(x,y) <= 0.30f)) {
+        if (!(std::hypot(x,y) <= Detector::neutralRadius)) {
             state = State::blocked;
             return Press::none;
         }

@@ -56,15 +56,30 @@ if(OSDEY_VR)
   file(TO_NATIVE_PATH "${manager}" native_manager)
   file(TO_NATIVE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/src/Manager.cs" manager_source)
   file(TO_NATIVE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/src/Startup.cs" startup_source)
+  file(TO_NATIVE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/src/InputMonitor.cs" monitor_source)
   file(TO_NATIVE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/osdey.ico" manager_icon)
   add_custom_command(OUTPUT "${manager}"
     COMMAND "${CSC_EXECUTABLE}" /nologo /target:winexe /platform:x64 /codepage:65001
       /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll
-      "/win32icon:${manager_icon}" "/out:${native_manager}" "${manager_source}" "${startup_source}"
-    DEPENDS src/Manager.cs src/Startup.cs assets/osdey.ico VERBATIM)
+      "/win32icon:${manager_icon}" "/out:${native_manager}" "${manager_source}" "${startup_source}" "${monitor_source}"
+    DEPENDS src/Manager.cs src/Startup.cs src/InputMonitor.cs assets/osdey.ico VERBATIM)
   add_custom_target(manager_app ALL DEPENDS "${manager}")
   add_dependencies(manager_app osdey-vr)
   add_test(NAME manager-options COMMAND "${manager}" --check)
+  add_executable(monitor-fixture tests/monitor.cpp)
+  target_include_directories(monitor-fixture PRIVATE src)
+  set(monitor_check "${CMAKE_CURRENT_BINARY_DIR}/MonitorCheck.exe")
+  file(TO_NATIVE_PATH "${monitor_check}" native_monitor_check)
+  file(TO_NATIVE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/tests/MonitorCheck.cs" monitor_check_source)
+  add_custom_command(OUTPUT "${monitor_check}"
+    COMMAND "${CSC_EXECUTABLE}" /nologo /target:exe /platform:x64 /codepage:65001
+      /reference:System.Windows.Forms.dll /reference:System.Drawing.dll
+      "/out:${native_monitor_check}" "${monitor_source}" "${monitor_check_source}"
+    DEPENDS src/InputMonitor.cs tests/MonitorCheck.cs VERBATIM)
+  add_custom_target(monitor_check_app ALL DEPENDS "${monitor_check}")
+  add_dependencies(monitor_check_app manager_app monitor-fixture)
+  add_test(NAME input-monitor COMMAND "${monitor_check}" "$<TARGET_FILE:monitor-fixture>")
+  set_tests_properties(input-monitor PROPERTIES TIMEOUT 12)
   install(TARGETS osdey-vr RUNTIME DESTINATION .)
   install(FILES "${manager}" "${sdk}/openvr_api.dll" LICENSE DESTINATION .)
   install(FILES "${sdk}/LICENSE" DESTINATION . RENAME OpenVR-LICENSE)
