@@ -4,7 +4,7 @@
 
 *No keyboard. Just a stick.*
 
-OSDeyは、片手のVRコントローラのスティックで文字を入力し、VRChatのChatboxに送るWindows用ツールです。有限Tok［浪漫きこう］が開発しています。モニターのOSDメニューを元にした入力方式で、かなと英字を上下左右で選びます。
+OSDeyは、片手のVRコントローラのスティックで文字を入力し、VRChatのChatboxに送るWindows用ツールです。モニターのOSDメニューを元にした入力方式で、かなと英字を上下左右で選びます。
 
 **[Beta3のWindows x64セットアップをダウンロード](https://github.com/KAKURITU-P/OSDey/releases/download/V0.1.0-Beta3/OSDey-v0.1.0-Beta3-Setup-x64.exe)** · [プレリリースと変更点](https://github.com/KAKURITU-P/OSDey/releases/tag/V0.1.0-Beta3) · [詳しい使い方](docs/beta3.md)
 
@@ -33,6 +33,12 @@ Beta2またはBeta2.1から更新するときは、OSDeyを終了してセット
 管理画面からFull・Compact・Minimal・Hiddenを選べます。Fullは上下の項目と本文2行を表示します。オーバーレイはコントローラや視界に追従でき、ControllerとWristでは角度も調整できます。定型文と記号は、停止中に管理画面から追加・削除・並べ替えができます。
 
 SteamVRの入力占有はバインディングや環境に依存します。機器別の確認事項は [SteamVRの実機手順](docs/steamvr.md) を参照してください。OSDeyが表示する送出結果はローカルのOSC送出を示します。
+
+## Mozcの入力例
+
+VR内のFull表示で、次の文を片手のスティックで入力しました。手動の候補選択や変換確定をせず、Mozcのライブ変換で表示された文章です。
+
+> なでしこという名前のプログラミング言語についてどう思う
 
 ## ソースからビルド
 
