@@ -56,7 +56,7 @@ bool overrideEnabled() {
 enum class Display { full, compact, minimal, hidden };
 
 int run(const std::string& side, bool morse, Output mode, bool allowTest, Display display, bool diag,
-        int holdMs, bool haptics, bool managed, bool live, bool raw, bool shortcuts, bool showTyping, Placement placement) {
+        int holdMs, int repeatMs, bool haptics, bool managed, bool live, bool raw, bool shortcuts, bool showTyping, Placement placement) {
     wchar_t path[32768];
     const auto n = GetModuleFileNameW(nullptr,path,32768);
     if (!n || n >= 32768) throw std::runtime_error("Executable path unavailable");
@@ -273,9 +273,10 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
                     vibrate(false);
                 }
             } else if (editing) {
-                const auto key = detector.sample(stick.x,stick.y,pressed,editor.canRepeatLetters() && press != Press::tap);
-                if (pulse && detector.beganRepeat())
-                    input->TriggerHapticVibrationAction(pulse,0,.035f,130,.35f,active.ulRestrictedToDevice);
+                const auto key = detector.sample(stick.x,stick.y,pressed,editor.canRepeatVertical() && press != Press::tap,
+                                                 Clock::now(),std::chrono::milliseconds(repeatMs));
+                if (pulse && detector.repeatedStep())
+                    input->TriggerHapticVibrationAction(pulse,0,.020f,130,.30f,active.ulRestrictedToDevice);
                 if (press == Press::tap) {
                     editor.step(Key::click);
                     fromStandby = false;
@@ -416,7 +417,7 @@ int main(int argc,char** argv) {
         bool morse=false, test=false, diag=false;
         Display display = Display::compact;
         Placement placement;
-        int holdMs = 1000;
+        int holdMs = 1000, repeatMs = 300;
         bool shortcuts = true, showTyping = false;
         bool managed = false, haptics = true, live = true, raw = false;
         for (int i=1; i<argc; ++i) {
@@ -445,6 +446,12 @@ int main(int argc,char** argv) {
                 if (!placement.parse(argv[++i])) return 2;
             }
             else if (arg == "--no-haptics") haptics=false;
+            else if (arg == "--repeat-ms" && i+1 < argc) {
+                const std::string value = argv[++i];
+                if (value.empty() || value.size() > 3 || value.find_first_not_of("0123456789") != value.npos) return 2;
+                repeatMs = std::stoi(value);
+                if (repeatMs < 150 || repeatMs > 600) return 2;
+            }
             else if (arg == "--hold-ms" && i+1 < argc) {
                 const std::string value = argv[++i];
                 if (value.empty() || value.size() > 4 || value.find_first_not_of("0123456789") != value.npos) return 2;
@@ -462,7 +469,7 @@ int main(int argc,char** argv) {
             std::cerr << "OSDey is already running or unavailable.\n";
             return 3;
         }
-        return run(side,morse,mode,test,display,diag,holdMs,haptics,managed,live,raw,shortcuts,showTyping,placement);
+        return run(side,morse,mode,test,display,diag,holdMs,repeatMs,haptics,managed,live,raw,shortcuts,showTyping,placement);
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

@@ -40,15 +40,15 @@ wchar_t decode(const std::string& code) {
 }
 }
 
-std::optional<Key> Detector::sample(float x,float y,bool pressed,bool repeatLetters,Clock::time_point now) {
-    startedRepeat = false;
+std::optional<Key> Detector::sample(float x,float y,bool pressed,bool allowRepeat,Clock::time_point now,
+                                    std::chrono::milliseconds repeatInterval) {
+    repeated = false;
     const auto key = detect(x,y,pressed);
-    if (!repeatLetters || key) {
+    if (!allowRepeat || key) {
         held.reset();
-        if (repeatLetters && (key == Key::up || key == Key::down)) {
+        if (allowRepeat && (key == Key::up || key == Key::down)) {
             held = key;
             repeatAt = now + std::chrono::milliseconds(350);
-            repeating = false;
         }
         return key;
     }
@@ -59,9 +59,8 @@ std::optional<Key> Detector::sample(float x,float y,bool pressed,bool repeatLett
         return {};
     }
     if (now < repeatAt) return {};
-    repeatAt = now + std::chrono::milliseconds(160);
-    startedRepeat = !repeating;
-    repeating = true;
+    repeatAt = now + repeatInterval;
+    repeated = true;
     return held;
 }
 
@@ -194,9 +193,9 @@ bool Editor::operations() const {
     return row == int((english ? latin : kana).size());
 }
 
-bool Editor::canRepeatLetters() const {
-    return row >= 0 && !browsing && !choosing() && !operations() &&
-           (!english ? kana[row].name != L"記号" : !morse);
+bool Editor::canRepeatVertical() const {
+    if (browsing || choosing() || operations() || (english && morse)) return false;
+    return row < 0 || english || kana[row].name != L"記号";
 }
 
 int Editor::count() const {

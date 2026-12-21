@@ -171,6 +171,10 @@ sealed class Manager : Form {
     readonly TrackBar[] bars = new TrackBar[5];
     readonly Label[] readings = new Label[5];
     readonly NumericUpDown[] rotation = new NumericUpDown[3];
+    readonly NumericUpDown repeatDelay = new NumericUpDown {
+        Maximum=600, Minimum=150, Value=300, Increment=25,
+        Bounds=new Rectangle(277,591,90,30), AccessibleName="上下の順送り間隔（ms）"
+    };
     readonly Timer apply = new Timer { Interval = 60 };
     ComboBox anchor;
     Label hint;
@@ -270,7 +274,7 @@ sealed class Manager : Form {
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(906,610);
+        ClientSize = new Size(906,642);
         PlacementPanel();
         Caption("OSDey",32,16,228,50,24,ink,true);
         Caption("v0.1.0-Beta2",387,26,127,30,10,teal,true);
@@ -280,7 +284,7 @@ sealed class Manager : Form {
         alphabet = Choice("英語入力",282,164,"Alphabet","Morse");
         display = Choice("OSD 表示",32,240,"Compact","Full","Minimal","Hidden");
         delay = Choice("長押し時間",282,240,"1.0 秒","0.5 秒","0.8 秒","1.5 秒","2.0 秒");
-        sound = new CheckBox { Text = "開始・終了時に振動",Checked = true,Bounds = new Rectangle(32,316,218,32) };
+        sound = new CheckBox { Text = "操作時に振動",Checked = true,Bounds = new Rectangle(32,316,218,32) };
         post = new CheckBox { Text = "VRChat に即時投稿",Bounds = new Rectangle(282,316,228,32) };
         live = new CheckBox { Text = "Mozc ライブ変換", Checked = true, Bounds = new Rectangle(32,350,240,30) };
         phrases = new Button { Text="定型文を管理", Bounds=new Rectangle(282,348,222,34),
@@ -318,6 +322,8 @@ sealed class Manager : Form {
             }
         };
         Controls.Add(startup);
+        Caption("上下の順送り間隔（ms）",32,591,240,30,10,ink,true);
+        Controls.Add(repeatDelay);
         run.Click += delegate { if (worker == null) StartWorker(); else StopWorker(); };
         cycle.Click += delegate {
             if (Command("D")) {
@@ -340,6 +346,7 @@ sealed class Manager : Form {
             anchor.SelectedIndex, sound.Checked?1:0, live.Checked?1:0, shortcut.Checked?1:0, typing.Checked?1:0
         };
         foreach (int[] row in settings) data.AddRange(row);
+        data.Add((int)repeatDelay.Value);
         Directory.CreateDirectory(Path.GetDirectoryName(file));
         string tmp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
         try {
@@ -355,8 +362,12 @@ sealed class Manager : Form {
             if(new FileInfo(file).Length>1024) return false;
             values=Array.ConvertAll(File.ReadAllText(file).Split(','),s=>Int32.Parse(s));
         } catch(Exception) { return false; }
-        int fieldsPerAnchor = (values.Length-9)/settings.Length;
-        if (values.Length != 9+settings.Length*fieldsPerAnchor ||
+        bool hasRepeatDelay = values.Length == 10+settings.Length*defaults[0].Length;
+        int placementEnd = values.Length - (hasRepeatDelay ? 1 : 0);
+        int fieldsPerAnchor = (placementEnd-9)/settings.Length;
+        int delayValue = hasRepeatDelay ? values[placementEnd] : 300;
+        if (delayValue < repeatDelay.Minimum || delayValue > repeatDelay.Maximum ||
+            placementEnd != 9+settings.Length*fieldsPerAnchor ||
             (fieldsPerAnchor != bars.Length && fieldsPerAnchor != defaults[0].Length)) return false;
         ComboBox[] fields={hand,alphabet,display,delay,anchor};
         CheckBox[] flags={sound,live,shortcut,typing};
@@ -372,6 +383,7 @@ sealed class Manager : Form {
             next[i][b]=v;
         }
         settings=next;
+        repeatDelay.Value=delayValue;
         for(int i=0;i<fields.Length;i++) fields[i].SelectedIndex=values[i];
         for(int i=0;i<flags.Length;i++) flags[i].Checked=values[5+i]!=0;
         LoadPlacement();
@@ -387,10 +399,11 @@ sealed class Manager : Form {
             display.Text.ToLowerInvariant() + " --hold-ms " + ms[delay.SelectedIndex] +
             (post.Checked ? " --osc" : "") + (alphabet.SelectedIndex == 1 ? " --morse" : "") +
             (post.Checked && typing.Checked ? " --typing" : "") + (shortcut.Checked ? "" : " --no-double-click") +
+            (repeatDelay.Value == 300 ? "" : " --repeat-ms " + ((int)repeatDelay.Value).ToString(System.Globalization.CultureInfo.InvariantCulture)) +
             (live.Checked ? "" : " --kana-only") + (sound.Checked ? "" : " --no-haptics") + " --anchor " + Placement();
     }
     void Busy(bool busy) {
-        foreach (Control c in new Control[] {hand,alphabet,display,delay,sound,post,live,phrases,shortcut,typing}) c.Enabled = !busy;
+        foreach (Control c in new Control[] {hand,alphabet,display,delay,sound,post,live,phrases,shortcut,typing,repeatDelay}) c.Enabled = !busy;
         cycle.Enabled = busy;
         run.Enabled = true;
         if (busy) cycle.Focus();
@@ -515,15 +528,17 @@ sealed class Manager : Form {
                 try {
                     window.shortcut.Checked=false;
                     window.typing.Checked=true;
+                    window.repeatDelay.Value=450;
                     window.SavePrefs(temp);
                     using(var restored=new Manager()) {
                         if(!restored.LoadPrefs(temp) || restored.post.Checked || restored.Arguments().Contains("--typing")
                            || !restored.Arguments().Contains("--no-double-click") || restored.Placement()!=window.Placement()
                            || restored.hand.SelectedIndex!=1 || restored.display.SelectedIndex!=1) return 8;
+                        if (!restored.Arguments().Contains("--repeat-ms 450")) return 13;
                         restored.anchor.SelectedIndex=2;
                         if(restored.Placement()!="wrist,0,5,12,19,90,15,-20,0") return 11;
                         File.WriteAllText(temp,"1,0,1,0,2,1,1,1,1,0,12,0,27,90,0,10,0,24,90,0,5,12,19,90,0,-20,-75,54,90");
-                        if(!restored.LoadPrefs(temp) || restored.Placement()!="wrist,0,5,12,19,90,0,0,0") return 12;
+                        if(!restored.LoadPrefs(temp) || restored.Placement()!="wrist,0,5,12,19,90,0,0,0" || restored.repeatDelay.Value!=300) return 12;
                         restored.post.Checked=true;
                         if(!restored.Arguments().Contains("--typing")) return 9;
                         File.WriteAllText(temp,"bad");
