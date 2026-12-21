@@ -5,9 +5,10 @@ using System.IO;
 using System.Text;
 using System.Windows.Forms;
 
-sealed class PhraseManager : Form {
+sealed class InputListManager : Form {
     readonly DataGridView grid = new DataGridView();
     readonly string path;
+    readonly bool symbols;
     static readonly UTF8Encoding utf8 = new UTF8Encoding(false,true);
     static readonly string[] initial = {"I\tうん","I\tおお！","I\tなるほど","I\tありがとう！","I\tちょっと待って","I\tお疲れさま！"};
 
@@ -28,14 +29,18 @@ sealed class PhraseManager : Form {
         grid.Rows.Insert(to,row);
         grid.CurrentCell = row.Cells[0];
     }
-    static void ValidateText(string text) {
+    void ValidateText(string text) {
+        if (symbols && text.Length!=1 && !(text.Length==2 && Char.IsSurrogatePair(text,0)))
+            throw new InvalidDataException("記号は1件につき1文字です。");
         if (String.IsNullOrWhiteSpace(text) || text.Length>144 || Array.Exists(text.ToCharArray(),Char.IsControl))
             throw new InvalidDataException("空欄・改行は使えません。1件につき144文字以内で入力してください。");
         utf8.GetByteCount(text);
     }
-    public PhraseManager(string file) {
+    public InputListManager(string file,bool editSymbols = false) {
         path=file;
-        Text="OSDey   /   定型文の管理";
+        symbols=editSymbols;
+        int limit=symbols ? 32 : 100;
+        Text=symbols ? "OSDey   /   記号の管理" : "OSDey   /   定型文の管理";
         Font=new Font("Yu Gothic UI",11);
         StartPosition=FormStartPosition.CenterParent;
         FormBorderStyle=FormBorderStyle.FixedDialog;
@@ -43,7 +48,7 @@ sealed class PhraseManager : Form {
         BackColor=Color.FromArgb(242,247,248);
         ForeColor=Color.FromArgb(25,43,55);
         ClientSize=new Size(658,520);
-        Controls.Add(new Label {Text="文をクリックして編集   /   上から順に表示（最大100件）",
+        Controls.Add(new Label {Text=(symbols ? "記号は1件につき1文字" : "文をクリックして編集") + "   /   上から順に表示（最大" + limit + "件）",
             Bounds=new Rectangle(20,16,620,30)});
         grid.Bounds=new Rectangle(20,52,618,286);
         grid.AllowUserToAddRows=grid.AllowUserToDeleteRows=grid.AllowUserToResizeRows=false;
@@ -52,21 +57,23 @@ sealed class PhraseManager : Form {
         grid.EditMode=DataGridViewEditMode.EditOnEnter;
         grid.BackgroundColor=Color.White;
         grid.RowTemplate.Height=34;
-        grid.Columns.Add(new DataGridViewTextBoxColumn {HeaderText="定型文",MaxInputLength=144,
+        grid.Columns.Add(new DataGridViewTextBoxColumn {HeaderText=symbols ? "記号" : "定型文",MaxInputLength=symbols ? 2 : 144,
             SortMode=DataGridViewColumnSortMode.NotSortable,AutoSizeMode=DataGridViewAutoSizeColumnMode.Fill});
-        grid.Columns.Add(new DataGridViewCheckBoxColumn {HeaderText="即時送信",Width=112,
+        grid.Columns.Add(new DataGridViewCheckBoxColumn {HeaderText="即時送信",Width=112,Visible=!symbols,
             SortMode=DataGridViewColumnSortMode.NotSortable});
         Controls.Add(grid);
-        string[] lines=File.Exists(path) ? File.ReadAllLines(path,utf8) : initial;
-        if (lines.Length>100) throw new InvalidDataException("定型文が100件を超えています。");
+        string[] defaults=symbols ? new[] {"I\t、","I\t。","I\t！","I\t？","I\tー"} : initial;
+        string[] lines=File.Exists(path) ? File.ReadAllLines(path,utf8) : defaults;
+        if (lines.Length>limit) throw new InvalidDataException("登録できる件数を超えています。");
         foreach(string line in lines) {
             if (!line.StartsWith("I\t",StringComparison.Ordinal) && !line.StartsWith("S\t",StringComparison.Ordinal))
                 throw new InvalidDataException("定型文の保存形式が不正です。");
+            if (symbols && line[0]!='I') throw new InvalidDataException("記号の保存形式が不正です。");
             ValidateText(line.Substring(2));
             grid.Rows.Add(line.Substring(2),line[0]=='S');
         }
         Make("＋ 追加",20,350,118,delegate {
-            if (grid.Rows.Count>=100) return;
+            if (grid.Rows.Count>=limit) return;
             int i=grid.Rows.Add("",false);
             grid.CurrentCell=grid.Rows[i].Cells[0];
             grid.Focus();
@@ -75,7 +82,7 @@ sealed class PhraseManager : Form {
         Make("↑ 上へ",150,350,98,delegate {Shift(-1);});
         Make("↓ 下へ",260,350,98,delegate {Shift(1);});
         Make("削除",540,350,98,delegate {if(Current>=0) grid.Rows.RemoveAt(Current);});
-        Controls.Add(new Label {Text="標準は本文に挿入。即時送信は投稿オン時、右でその定型文だけを投稿します。",
+        Controls.Add(new Label {Text=symbols ? "次の待機開始時に「記号」の一覧へ反映します。" : "標準は本文に挿入。即時送信は投稿オン時、右でその定型文だけを投稿します。",
             Bounds=new Rectangle(20,402,620,44),ForeColor=Color.DarkRed});
         CancelButton=Make("キャンセル",356,460,128,Close);
         var save=Make("保存",496,460,142,delegate {
@@ -91,7 +98,7 @@ sealed class PhraseManager : Form {
         foreach(DataGridViewRow r in grid.Rows) {
             string text=Convert.ToString(r.Cells[0].Value);
             ValidateText(text);
-            lines[r.Index]=(Convert.ToBoolean(r.Cells[1].Value) ? "S\t" : "I\t")+text;
+            lines[r.Index]=(!symbols && Convert.ToBoolean(r.Cells[1].Value) ? "S\t" : "I\t")+text;
         }
         Directory.CreateDirectory(Path.GetDirectoryName(path));
         string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
@@ -104,7 +111,7 @@ sealed class PhraseManager : Form {
     public static bool Check() {
         string temp=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")+".tsv");
         try {
-            using(var f=new PhraseManager(temp)) {
+            using(var f=new InputListManager(temp)) {
                 if(f.grid.Rows.Count!=6) return false;
                 f.SaveList();
                 f.grid.Rows.Add("試験",true);
@@ -113,9 +120,21 @@ sealed class PhraseManager : Form {
                 f.grid.Rows.RemoveAt(6);
                 f.SaveList();
             }
-            using(var f=new PhraseManager(temp)) {
-                return f.grid.Rows.Count==6 && (string)f.grid.Rows[5].Cells[0].Value=="試験" &&
-                    (bool)f.grid.Rows[5].Cells[1].Value;
+            using(var f=new InputListManager(temp)) {
+                if (f.grid.Rows.Count!=6 || (string)f.grid.Rows[5].Cells[0].Value!="試験" ||
+                    !(bool)f.grid.Rows[5].Cells[1].Value) return false;
+            }
+            File.Delete(temp);
+            using(var f=new InputListManager(temp,true)) {
+                if (f.grid.Rows.Count!=5 || f.grid.Columns[1].Visible) return false;
+                f.grid.Rows.RemoveAt(0);
+                int added=f.grid.Rows.Add("★",false);
+                f.grid.CurrentCell=f.grid.Rows[added].Cells[0];
+                while (f.Current>0) f.Shift(-1);
+                f.SaveList();
+            }
+            using(var f=new InputListManager(temp,true)) {
+                return f.grid.Rows.Count==5 && (string)f.grid.Rows[0].Cells[0].Value=="★";
             }
         } finally { if(File.Exists(temp)) File.Delete(temp); }
     }
@@ -130,7 +149,7 @@ sealed class Manager : Form {
     static readonly string Preferences = Path.Combine(PreferencesDirectory,"preferences-v2.txt");
     static readonly string LegacyPreferences = Path.Combine(PreferencesDirectory,"preferences-v1.txt");
     readonly Label state, detail, route;
-    readonly Button run, cycle, phrases;
+    readonly Button run, cycle, phrases, symbols;
     Process worker;
     bool closing, stopping;
     string failure;
@@ -292,7 +311,7 @@ sealed class Manager : Form {
         phrases.Click += delegate {
             try {
                 string file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OSDey","phrases.tsv");
-                using (var form = new PhraseManager(file)) form.ShowDialog(this);
+                using (var form = new InputListManager(file)) form.ShowDialog(this);
             } catch (Exception ex) { MessageBox.Show(this,ex.Message,"定型文を開けません"); }
         };
         Controls.AddRange(new Control[] {sound,post,live,phrases});
@@ -324,6 +343,14 @@ sealed class Manager : Form {
         Controls.Add(startup);
         Caption("上下の順送り間隔（ms）",32,591,240,30,10,ink,true);
         Controls.Add(repeatDelay);
+        symbols = new Button { Text="記号を管理", Bounds=new Rectangle(382,588,122,36) };
+        symbols.Click += delegate {
+            try {
+                using (var form = new InputListManager(Path.Combine(PreferencesDirectory,"symbols.tsv"),true))
+                    form.ShowDialog(this);
+            } catch (Exception ex) { MessageBox.Show(this,ex.Message,"記号を開けません"); }
+        };
+        Controls.Add(symbols);
         run.Click += delegate { if (worker == null) StartWorker(); else StopWorker(); };
         cycle.Click += delegate {
             if (Command("D")) {
@@ -403,7 +430,7 @@ sealed class Manager : Form {
             (live.Checked ? "" : " --kana-only") + (sound.Checked ? "" : " --no-haptics") + " --anchor " + Placement();
     }
     void Busy(bool busy) {
-        foreach (Control c in new Control[] {hand,alphabet,display,delay,sound,post,live,phrases,shortcut,typing,repeatDelay}) c.Enabled = !busy;
+        foreach (Control c in new Control[] {hand,alphabet,display,delay,sound,post,live,phrases,shortcut,typing,repeatDelay,symbols}) c.Enabled = !busy;
         cycle.Enabled = busy;
         run.Enabled = true;
         if (busy) cycle.Focus();
@@ -507,7 +534,7 @@ sealed class Manager : Form {
             if (!first) return 0;
             if (args.Length == 1 && args[0] == "--check") {
                 if (window.Arguments() != "right --managed --display compact --hold-ms 1000 --anchor billboard,0,12,0,27,90") return 1;
-                if (!PhraseManager.Check()) return 7;
+                if (!InputListManager.Check()) return 7;
                 window.live.Checked = false;
                 if (!window.Arguments().Contains("--kana-only")) return 4;
                 window.live.Checked = true;

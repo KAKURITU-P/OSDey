@@ -138,6 +138,7 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
     Mozc mozc(live && !diag);
     Editor editor(morse,mozc.available());
     editor.phrases = loadPhrases();
+    loadSymbols(editor);
     Detector detector;
     OverrideTrial trial;
     HoldButton hold;

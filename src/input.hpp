@@ -75,7 +75,9 @@ class Editor {
     int branch = -1;
     int cursor = 0;
     std::string code;
+    std::vector<std::wstring> symbols{L"、",L"。",L"！",L"？",L"ー"};
     bool operations() const;
+    bool symbolMenu() const;
     int count() const;
     void reset();
     std::wstring item(int index) const;
@@ -83,6 +85,7 @@ class Editor {
 public:
     std::vector<Phrase> phrases;
     bool openPhrases();
+    bool setSymbols(std::vector<std::wstring> values);
     bool inPhrases() const { return browsing; }
     const Phrase* selectedPhrase() const { return browsing ? &phrases[cursor] : nullptr; }
     const std::wstring& payload(Effect effect) const {

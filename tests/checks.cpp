@@ -300,6 +300,23 @@ void shortcuts() {
     CHECK(run(m,"RUUR")==Effect::unavailable);
 }
 
+void customSymbols() {
+    Editor e;
+    std::istringstream config("I\t★\r\nI\t！\r\nI\t😀\r\n");
+    auto symbols = readSymbols(config);
+    CHECK(symbols && e.setSymbols(std::move(*symbols)));
+    CHECK(run(e,"DDDDDDR")==Effect::none);
+    CHECK(e.selected()==L"★" && e.above()==L"😀" && e.below()==L"！");
+    CHECK(run(e,"UR")==Effect::none && e.text()==L"😀");
+    CHECK(run(e,"L")==Effect::none && e.text().empty());
+    CHECK(!e.setSymbols({L"二文字"}));
+    CHECK(e.setSymbols({}));
+    CHECK(run(e,"DDDDDDR")==Effect::unavailable);
+    CHECK(e.selected()==L"あ行");
+    std::istringstream invalid("S\t★\r\n");
+    CHECK(!readSymbols(invalid));
+}
+
 void loopback() {
     auto packet = [](const std::wstring& s) { return osdey::packet(s,Output::post); };
     CHECK(packet(L"").empty());
@@ -377,6 +394,7 @@ int main() {
         trees();
         editing();
         shortcuts();
+        customSymbols();
         loopback();
         std::cout << "PASS: detector, trees, editing, OSC bytes and UDP loopback\n";
     } catch (const std::exception& e) {
