@@ -290,7 +290,7 @@ sealed class Manager : Form {
 
     public Manager() {
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        Text = "OSDey   /   v0.1.0-Beta2.1";
+        Text = "OSDey   /   v0.1.0-Beta3";
         Font = new Font("Yu Gothic UI",11);
         BackColor = Color.FromArgb(242,247,248);
         ForeColor = ink;
@@ -300,7 +300,7 @@ sealed class Manager : Form {
         ClientSize = new Size(920,642);
         display = PlacementPanel();
         Caption("OSDey",28,16,205,49,25,ink,true);
-        Caption("v0.1.0-Beta2.1",30,65,162,23,9,ink);
+        Caption("v0.1.0-Beta3",30,65,162,23,9,ink);
         state = Caption("停止中",324,23,568,34,15,teal,true);
         detail = Caption("SteamVRを起動し、使用する手を選んでください。",324,58,568,27,10,ink);
         Controls.Add(new Panel {Bounds=new Rectangle(28,100,864,1), BackColor=Color.FromArgb(211,222,227)});
