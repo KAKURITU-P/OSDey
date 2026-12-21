@@ -123,7 +123,9 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
             check(osd->SetOverlayTransformTrackedDeviceRelative(id,target,&pose),"attach");
         attached = target;
         if (layoutChanged) {
-            check(osd->SetOverlayWidthInMeters(id,placement.width*.01f),"width");
+            const bool card = !diag && (display == Display::compact || display == Display::minimal);
+            const float scale = card ? float(cardWidth)/width : 1.0f;
+            check(osd->SetOverlayWidthInMeters(id,placement.width*.01f*scale),"width");
             check(osd->SetOverlayAlpha(id,placement.alpha*.01f),"alpha");
             layoutChanged = false;
         }
@@ -205,6 +207,7 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
                 case Display::minimal: display = Display::hidden; break;
                 case Display::hidden: display = Display::full; break;
                 }
+                layoutChanged = true;
                 if (display == Display::hidden && shown) {
                     check(osd->HideOverlay(id),"HideOverlay");
                     shown = false;
@@ -329,10 +332,20 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
             check(osd->HideOverlay(id),"HideOverlay");
             shown = false;
         }
+        const bool useCard = !diag && (display == Display::compact || display == Display::minimal);
+        const auto* phrase = editor.selectedPhrase();
+        OverlayCard card;
+        card.minimal = display == Display::minimal && !phrase;
+        card.state = mode == Output::post ? L"投稿オン" : mode == Output::draft ? L"下書き" : L"練習";
+        if (showingNotice) card.state = notice;
+        else if (editor.composition().pending() && !card.minimal) card.state += L"  未確定";
+        if (phrase)
+            card.action = !phrase->immediate ? L"→ 挿入" : mode == Output::post ? L"→ 即送"
+                        : mode == Output::draft ? L"→ 下書き" : L"→ 即送テスト";
         const auto reading = editor.choosing() && display != Display::minimal
             ? editor.composition().kana() : std::wstring{};
-        auto label = editor.inPhrases() || editor.choosing() ? editor.selected() : editor.label();
-        if (display == Display::minimal && !editor.inPhrases()) label = editor.language();
+        auto label = useCard ? (phrase ? phrase->text : editor.selected())
+            : editor.inPhrases() || editor.choosing() ? editor.selected() : editor.label();
         const bool full = display == Display::full;
         Neighbors neighbors;
         if (full) {
@@ -347,7 +360,7 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
                    + L" C=" + (clickAvailable ? (pressed ? L"1" : L"0") : L"-")
                    + (detector.isArmed() ? L" READY" : L" WAIT");
         }
-        auto current = status + L"\n" + header + L"\n" + label + L"\n" + editor.text() + report + L"\n" + reading;
+        auto current = status + L"\n" + header + L"\n" + label + L"\n" + editor.text() + report + L"\n" + reading + card.state + card.action;
         if (full) current += L"\n" + neighbors.above + L"\n" + neighbors.below;
         if (current != last || (visible && !shown)) {
             std::cout << utf8(status) << " | " << utf8(editor.inPhrases() ? L"定型文" : editor.choosing() ? L"候補" : label);
@@ -355,10 +368,11 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
             if (diag) std::cout << " | " << utf8(report);
             std::cout << std::endl;
             if (visible) {
-                const bool minimal = display == Display::minimal && ready && !test && !diag;
-                auto& pixels = render(minimal && !showingNotice ? L"" : header,label,diag ? report : editor.text(),
-                                     full ? &neighbors : nullptr,reading);
-                check(texture.submit(system,osd,id,pixels,full ? fullHeight : height),"Overlay texture");
+                auto& pixels = render(useCard ? editor.inputLanguage() : header,label,
+                                     diag ? report : editor.text(),full ? &neighbors : nullptr,reading,
+                                     useCard ? &card : nullptr);
+                const int rows = full ? fullHeight : useCard && card.minimal ? minimalHeight : height;
+                check(texture.submit(system,osd,id,pixels,rows,useCard ? cardWidth : width),"Overlay texture");
                 if (!shown) check(osd->ShowOverlay(id),"ShowOverlay");
                 shown = true;
             }

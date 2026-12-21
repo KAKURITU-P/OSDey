@@ -23,4 +23,22 @@ int main() {
         }
         if (pair[0]==pair[1]) return 4;
     }
+    const OverlayCard compact{false,L"練習",L"→ 即送テスト"};
+    const auto card = render(L"JP",L"うん",L"きょうは",nullptr,{},&compact);
+    if (card.size()!=size_t(cardWidth*height) || card.front()!=0 || card.back()!=0 ||
+        (card[cardWidth/2]>>24)!=255) return 6;
+    auto lit = [&](int left,int top,int right,int bottom) {
+        for (int y=top;y<bottom;++y)
+            for (int x=left;x<right;++x)
+                if ((card[y*cardWidth+x]&0xff)>100) return true;
+        return false;
+    };
+    if (!lit(20,8,116,44) || !lit(122,8,cardWidth-20,44) ||
+        !lit(20,46,cardWidth-186,104) || !lit(cardWidth-178,46,cardWidth-20,104) ||
+        !lit(20,132,cardWidth-20,164)) return 7;
+    auto* frame = textures.upload(card,height,cardWidth);
+    if (!frame) return 8;
+    const OverlayCard minimal{true,L"投稿オン",{}};
+    const auto brief = render(L"JP",L"",L"きょうは",nullptr,{},&minimal);
+    if (!textures.upload(brief,minimalHeight,cardWidth)) return 9;
 }
