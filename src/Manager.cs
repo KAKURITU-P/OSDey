@@ -240,17 +240,17 @@ sealed class Manager : Form {
 
     public Manager() {
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        Text = "OSDey   /   v0.1.0-Alpha6";
+        Text = "OSDey   /   v0.1.0-Beta1";
         Font = new Font("Yu Gothic UI",11);
         BackColor = Color.FromArgb(242,247,248);
         ForeColor = ink;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(906,572);
+        ClientSize = new Size(906,610);
         PlacementPanel();
         Caption("OSDey",32,16,228,50,24,ink,true);
-        Caption("v0.1.0-Alpha6",387,26,127,30,10,teal,true);
+        Caption("v0.1.0-Beta1",387,26,127,30,10,teal,true);
         state = Caption("停止中",32,77,472,34,15,teal,true);
         detail = Caption("SteamVRを起動し、使用する手を選んでください。",32,113,472,30,10,ink);
         hand = Choice("スティック",32,164,"右手","左手");
@@ -279,6 +279,22 @@ sealed class Manager : Form {
         run = ActionButton("待機を開始",32,222,teal);
         cycle = ActionButton("表示を切り替え",282,222,ink);
         cycle.Enabled = false;
+        var startup = new CheckBox {
+            Text = "VRChatのPCVR起動時にOSDeyを待機させる",
+            Bounds = new Rectangle(32,553,510,34), Checked = Startup.Enabled()
+        };
+        bool updatingStartup = false;
+        startup.CheckedChanged += delegate {
+            if (updatingStartup) return;
+            try { Startup.Set(startup.Checked); }
+            catch (Exception ex) {
+                updatingStartup = true;
+                startup.Checked = Startup.Enabled();
+                updatingStartup = false;
+                MessageBox.Show(this,ex.Message,"VRChat連動の設定を変更できません");
+            }
+        };
+        Controls.Add(startup);
         run.Click += delegate { if (worker == null) StartWorker(); else StopWorker(); };
         cycle.Click += delegate {
             if (Command("D")) {
@@ -442,7 +458,15 @@ sealed class Manager : Form {
     static int Main(string[] args) {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        using (var window = new Manager()) {
+        string command = args.Length == 1 ? args[0] : "";
+        if (command == "--watch-vrchat") return Startup.Watch();
+        if (command == "--disable-vrchat-startup") return Startup.Disable();
+        bool checkOnly = command == "--check";
+        bool first;
+        using (var instance = new System.Threading.Mutex(true,
+                   checkOnly ? null : @"Local\OSDey_Manager_Beta",out first))
+        using (var window = first ? new Manager() : null) {
+            if (!first) return 0;
             if (args.Length == 1 && args[0] == "--check") {
                 if (window.Arguments() != "right --managed --display compact --hold-ms 1000 --anchor billboard,0,12,0,27,90") return 1;
                 if (!PhraseManager.Check()) return 7;
@@ -483,6 +507,9 @@ sealed class Manager : Form {
                 try { window.SavePrefs(Preferences); }
                 catch(Exception ex) { MessageBox.Show(ex.Message,"設定を保存できません"); }
             };
+            if (command == "--vrchat-start" && Startup.Enabled()) {
+                window.Shown += delegate { window.StartWorker(); };
+            }
             Application.Run(window);
         }
         return 0;
