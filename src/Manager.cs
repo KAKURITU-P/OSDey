@@ -126,7 +126,9 @@ sealed class Manager : Form {
     readonly Color teal = Color.FromArgb(0, 112, 107);
     readonly ComboBox hand, alphabet, display, delay;
     readonly CheckBox sound, post, live, shortcut, typing;
-    static readonly string Preferences = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OSDey","preferences-v1.txt");
+    static readonly string PreferencesDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OSDey");
+    static readonly string Preferences = Path.Combine(PreferencesDirectory,"preferences-v2.txt");
+    static readonly string LegacyPreferences = Path.Combine(PreferencesDirectory,"preferences-v1.txt");
     readonly Label state, detail, route;
     readonly Button run, cycle, phrases;
     Process worker;
@@ -163,11 +165,12 @@ sealed class Manager : Form {
 
     readonly string[] anchors = {"billboard","controller","wrist","head"};
     readonly int[][] defaults = {
-        new[] {0,12,0,27,90}, new[] {0,10,0,24,90},
-        new[] {0,5,12,19,90}, new[] {0,-20,-90,54,90}
+        new[] {0,12,0,27,90,0,0,0}, new[] {0,10,0,24,90,0,0,0},
+        new[] {0,5,12,19,90,0,0,0}, new[] {0,-20,-90,54,90,0,0,0}
     };
     readonly TrackBar[] bars = new TrackBar[5];
     readonly Label[] readings = new Label[5];
+    readonly NumericUpDown[] rotation = new NumericUpDown[3];
     readonly Timer apply = new Timer { Interval = 60 };
     ComboBox anchor;
     Label hint;
@@ -175,7 +178,8 @@ sealed class Manager : Form {
     bool loading;
     string Placement() {
         int i = anchor.SelectedIndex;
-        return anchors[i] + "," + String.Join(",",settings[i]);
+        var values = Array.ConvertAll(settings[i], value => value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        return anchors[i] + "," + String.Join(",",values,0,i == 1 || i == 2 ? values.Length : bars.Length);
     }
     void Adjust(int index) {
         var value = bars[index].Value;
@@ -192,6 +196,10 @@ sealed class Manager : Form {
         for (int b=0; b<bars.Length; ++b) {
             bars[b].Value = settings[i][b];
             Adjust(b);
+        }
+        for (int axis=0;axis<rotation.Length;++axis) {
+            rotation[axis].Enabled = i == 1 || i == 2;
+            rotation[axis].Value = settings[i][bars.Length+axis];
         }
         hint.Text = new[] {
             "入力側の手を追い、表示面は顔を向きます。",
@@ -225,6 +233,21 @@ sealed class Manager : Form {
             Controls.Add(bars[i]);
         }
         var reset = ActionButton("この方式を初期値に戻す",562,312,ink);
+        string[] axes = {"上下傾き（°）","左右向き（°）","画面傾き（°）"};
+        for (int axis=0;axis<rotation.Length;++axis) {
+            int index=axis, x=562+axis*105;
+            Caption(axes[axis],x,545,102,25,9,ink,true);
+            rotation[axis] = new NumericUpDown {
+                Bounds=new Rectangle(x,572,96,30), Minimum=-180, Maximum=180,
+                Increment=5, AccessibleName=axes[axis]
+            };
+            rotation[axis].ValueChanged += delegate {
+                if (loading) return;
+                settings[anchor.SelectedIndex][bars.Length+index] = (int)rotation[index].Value;
+                if (worker != null && !stopping) apply.Start();
+            };
+            Controls.Add(rotation[axis]);
+        }
         reset.Click += delegate {
             int i = anchor.SelectedIndex;
             settings[i] = (int[])defaults[i].Clone();
@@ -332,17 +355,19 @@ sealed class Manager : Form {
             if(new FileInfo(file).Length>1024) return false;
             values=Array.ConvertAll(File.ReadAllText(file).Split(','),s=>Int32.Parse(s));
         } catch(Exception) { return false; }
-        if(values.Length!=9+settings.Length*bars.Length) return false;
+        int fieldsPerAnchor = (values.Length-9)/settings.Length;
+        if (values.Length != 9+settings.Length*fieldsPerAnchor ||
+            (fieldsPerAnchor != bars.Length && fieldsPerAnchor != defaults[0].Length)) return false;
         ComboBox[] fields={hand,alphabet,display,delay,anchor};
         CheckBox[] flags={sound,live,shortcut,typing};
         for(int i=0;i<9;i++)
             if(values[i]<0 || values[i]>=(i<5 ? fields[i].Items.Count : 2)) return false;
         var next=Array.ConvertAll(defaults,a=>(int[])a.Clone());
         int k=9;
-        for(int i=0;i<next.Length;i++) for(int b=0;b<bars.Length;b++){
+        for(int i=0;i<next.Length;i++) for(int b=0;b<fieldsPerAnchor;b++){
             int v=values[k++];
-            int min=b==2 ? (i==3 ? -150 : -50) : bars[b].Minimum;
-            int max=b==2 ? (i==3 ? -20 : 50) : bars[b].Maximum;
+            int min=b>=bars.Length ? -180 : b==2 ? (i==3 ? -150 : -50) : bars[b].Minimum;
+            int max=b>=bars.Length ? 180 : b==2 ? (i==3 ? -20 : 50) : bars[b].Maximum;
             if(v<min || v>max) return false;
             next[i][b]=v;
         }
@@ -481,7 +506,9 @@ sealed class Manager : Form {
                 if (window.Placement() != "head,0,-20,-90,54,90") return 4;
                 window.bars[2].Value = -75;
                 window.anchor.SelectedIndex = 2;
-                if (window.Placement() != "wrist,0,5,12,19,90") return 5;
+                if (window.Placement() != "wrist,0,5,12,19,90,0,0,0") return 5;
+                window.rotation[0].Value = 15;
+                window.rotation[1].Value = -20;
                 window.anchor.SelectedIndex = 3;
                 if (window.Placement() != "head,0,-20,-75,54,90") return 6;
                 string temp=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")+".txt");
@@ -493,6 +520,10 @@ sealed class Manager : Form {
                         if(!restored.LoadPrefs(temp) || restored.post.Checked || restored.Arguments().Contains("--typing")
                            || !restored.Arguments().Contains("--no-double-click") || restored.Placement()!=window.Placement()
                            || restored.hand.SelectedIndex!=1 || restored.display.SelectedIndex!=1) return 8;
+                        restored.anchor.SelectedIndex=2;
+                        if(restored.Placement()!="wrist,0,5,12,19,90,15,-20,0") return 11;
+                        File.WriteAllText(temp,"1,0,1,0,2,1,1,1,1,0,12,0,27,90,0,10,0,24,90,0,5,12,19,90,0,-20,-75,54,90");
+                        if(!restored.LoadPrefs(temp) || restored.Placement()!="wrist,0,5,12,19,90,0,0,0") return 12;
                         restored.post.Checked=true;
                         if(!restored.Arguments().Contains("--typing")) return 9;
                         File.WriteAllText(temp,"bad");
@@ -502,7 +533,8 @@ sealed class Manager : Form {
                 window.Report("L INPUT / POST");
                 return window.state.Text.StartsWith("入力中") ? 0 : 3;
             }
-            if(!window.LoadPrefs(Preferences)) window.detail.Text="設定を読み込めないため初期値で起動しました。";
+            string saved = File.Exists(Preferences) ? Preferences : LegacyPreferences;
+            if(!window.LoadPrefs(saved)) window.detail.Text="設定を読み込めないため初期値で起動しました。";
             window.FormClosed += delegate {
                 try { window.SavePrefs(Preferences); }
                 catch(Exception ex) { MessageBox.Show(ex.Message,"設定を保存できません"); }

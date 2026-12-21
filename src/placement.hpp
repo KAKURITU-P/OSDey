@@ -11,6 +11,7 @@ enum class Anchor { billboard, controller, wrist, head };
 struct Placement {
     Anchor anchor = Anchor::billboard;
     int x = 0, y = 12, z = 0, width = 27, alpha = 90;
+    int pitch = 0, yaw = 0, roll = 0;
 
     bool parse(std::string value) {
         for (auto& c : value) if (c == ',') c = ' ';
@@ -26,20 +27,32 @@ struct Placement {
         if (!stream.eof()) {
             if (!(stream >> next.x >> next.y >> next.z >> next.width >> next.alpha)) return false;
             stream >> std::ws;
-            if (!stream.eof()) return false;
+            if (!stream.eof()) {
+                if ((next.anchor != Anchor::controller && next.anchor != Anchor::wrist) ||
+                    !(stream >> next.pitch >> next.yaw >> next.roll)) return false;
+                stream >> std::ws;
+                if (!stream.eof()) return false;
+            }
         }
         if (next.x < -50 || next.x > 50 || next.y < -50 || next.y > 50 ||
             next.z < -150 || next.z > (next.anchor == Anchor::head ? -20 : 50) ||
-            next.width < 10 || next.width > 80 || next.alpha < 10 || next.alpha > 100)
+            next.width < 10 || next.width > 80 || next.alpha < 10 || next.alpha > 100 ||
+            next.pitch < -180 || next.pitch > 180 || next.yaw < -180 || next.yaw > 180 ||
+            next.roll < -180 || next.roll > 180)
             return false;
         *this = next;
         return true;
     }
     vr::HmdMatrix34_t relative() const {
-        // Tilt the wrist panel upward toward the wearer's eyes.
-        const float angle = anchor == Anchor::wrist ? 0.87f : 0.f;
-        const float c = std::cos(angle), s = std::sin(angle);
-        return {{{1,0,0,x*.01f},{0,c,s,y*.01f},{0,-s,c,z*.01f}}};
+        // Keep the original wrist angle and apply rotations in controller coordinates.
+        constexpr float radians = 0.01745329252f;
+        const float pitchAngle = pitch*radians + (anchor == Anchor::wrist ? 0.87f : 0.f);
+        const float cp = std::cos(pitchAngle), sp = std::sin(pitchAngle);
+        const float cy = std::cos(yaw*radians), sy = std::sin(yaw*radians);
+        const float cr = std::cos(roll*radians), sr = std::sin(roll*radians);
+        return {{{cy*cr-sy*sp*sr,-cy*sr-sy*sp*cr,sy*cp,x*.01f},
+                 {cp*sr,cp*cr,sp,y*.01f},
+                 {-sy*cr-cy*sp*sr,sy*sr-cy*sp*cr,cy*cp,z*.01f}}};
     }
 };
 

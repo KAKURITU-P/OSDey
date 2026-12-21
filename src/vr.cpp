@@ -273,7 +273,9 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
                     vibrate(false);
                 }
             } else if (editing) {
-                const auto key = detector.sample(stick.x,stick.y,pressed);
+                const auto key = detector.sample(stick.x,stick.y,pressed,editor.canRepeatLetters() && press != Press::tap);
+                if (pulse && detector.beganRepeat())
+                    input->TriggerHapticVibrationAction(pulse,0,.035f,130,.35f,active.ulRestrictedToDevice);
                 if (press == Press::tap) {
                     editor.step(Key::click);
                     fromStandby = false;
@@ -337,7 +339,7 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
         const auto* phrase = editor.selectedPhrase();
         OverlayCard card;
         card.minimal = display == Display::minimal && !phrase;
-        card.state = mode == Output::post ? L"投稿オン" : mode == Output::draft ? L"下書き" : L"練習";
+        card.state = mode == Output::post ? L"OSC" : mode == Output::draft ? L"下書き" : L"練習";
         if (showingNotice) card.state = notice;
         else if (editor.composition().pending() && !card.minimal) card.state += L"  未確定";
         if (phrase)

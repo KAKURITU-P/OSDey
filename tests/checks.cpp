@@ -96,6 +96,30 @@ void releaseAfterSend() {
     CHECK(ready(760,0));
 }
 
+void characterRepeat() {
+    using namespace std::chrono;
+    Detector d;
+    Editor e;
+    auto sample = [&](int ms,float x,float y) {
+        auto key = d.sample(x,y,false,e.canRepeatLetters(),steady_clock::time_point{}+milliseconds(ms));
+        if (key) e.step(*key);
+        return key;
+    };
+    CHECK(!sample(0,0,0) && sample(10,0,-1)==Key::down);
+    CHECK(!sample(500,0,-1) && e.selected()==L"か行");
+    CHECK(!sample(510,0,0) && sample(520,1,0)==Key::right);
+    CHECK(e.canRepeatLetters() && e.selected()==L"か" && !sample(550,1,0));
+    CHECK(!sample(560,0,0) && sample(570,0,-1)==Key::down);
+    CHECK(!sample(919,0,-1) && sample(920,0,-1)==Key::down && d.beganRepeat());
+    CHECK(e.selected()==L"く" && !sample(1079,0,-1));
+    CHECK(sample(1080,0,-1)==Key::down && !d.beganRepeat() && e.selected()==L"け");
+    CHECK(!sample(1240,0,0) && !sample(1250,0,0));
+    CHECK(sample(1260,1,0)==Key::right && e.text()==L"け");
+    CHECK(!sample(1800,1,0) && !e.canRepeatLetters());
+    e.phrases.push_back({L"うん",true});
+    CHECK(e.openPhrases() && !e.canRepeatLetters());
+}
+
 void directions() {
     Detector d;
     CHECK(!d.isArmed());
@@ -332,6 +356,7 @@ int main() {
         holdButton();
         gestures();
         releaseAfterSend();
+        characterRepeat();
         directions();
         trees();
         editing();

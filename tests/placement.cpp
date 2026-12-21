@@ -12,6 +12,14 @@ int main() {
     CHECK(p.relative().m[1][2] > .7f);
     CHECK(p.parse("controller"));
     CHECK(p.relative().m[1][2] == 0);
+    CHECK(p.parse("controller,0,10,0,24,90,0,90,0"));
+    CHECK(p.relative().m[0][2] > .99f && std::abs(p.relative().m[1][3]-.1f)<.001f);
+    CHECK(p.parse("controller,0,10,0,24,90,30,0,0"));
+    CHECK(std::abs(p.relative().m[1][2]-.5f)<.001f);
+    CHECK(p.parse("controller,0,10,0,24,90,0,0,90"));
+    CHECK(p.relative().m[1][0] > .99f);
+    CHECK(!p.parse("controller,0,10,0,24,90,0,0,181"));
+    CHECK(!p.parse("head,0,-20,-90,54,90,0,0,0"));
     CHECK(!p.parse("unknown"));
     CHECK(!p.parse("billboard,0,10,0,20,101"));
     CHECK(!p.parse("billboard,0,10,0,20"));

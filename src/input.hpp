@@ -9,10 +9,20 @@ enum class Key { up, down, right, left, click };
 enum class Effect { none, send, quick, unavailable };
 
 class Detector {
+public:
+    using Clock = std::chrono::steady_clock;
+private:
     bool armed = false;
+    std::optional<Key> held;
+    Clock::time_point repeatAt{};
+    bool repeating = false;
+    bool startedRepeat = false;
+    std::optional<Key> detect(float x,float y,bool pressed);
 public:
     bool isArmed() const { return armed; }
-    std::optional<Key> sample(float x, float y, bool pressed);
+    std::optional<Key> sample(float x,float y,bool pressed,bool repeatLetters = false,
+                              Clock::time_point now = Clock::now());
+    bool beganRepeat() const { return startedRepeat; }
 };
 
 class Buffer {
@@ -82,6 +92,7 @@ public:
     void cancelNavigation() { reset(); }
     Buffer& composition() { return buffer; }
     bool choosing() const { return buffer.selecting; }
+    bool canRepeatLetters() const;
     Effect step(Key key);
     std::wstring inputLanguage() const;
     std::wstring language() const;
