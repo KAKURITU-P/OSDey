@@ -4,6 +4,10 @@
 
 Alphaの最終スナップショットは [V0.1.0-Alpha1-6](https://github.com/KAKURITU-P/OSDey/releases/tag/V0.1.0-Alpha1-6) です。Betaの変更は main から作業ブランチを切り、GitHubのPRで差分、テスト結果、実機確認の有無を記録します。統合したコミットを基準に配布ビルドとタグを作ります。
 
+## v0.1.0-Beta2.1
+
+[Beta2.1の変更と設定](docs/beta2.1.md) ｜ OSC送信モードの保存、Full表示の統一、スティック順送りと回転設定、記号の管理、管理画面の整理。
+
 ## v0.1.0-Beta2
 
 [VR内の表示](docs/beta2.md) ｜ Compactの文字を大きくし、上段に言語と投稿状態を表示します。

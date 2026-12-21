@@ -9,10 +9,20 @@ enum class Key { up, down, right, left, click };
 enum class Effect { none, send, quick, unavailable };
 
 class Detector {
+public:
+    using Clock = std::chrono::steady_clock;
+private:
     bool armed = false;
+    std::optional<Key> held;
+    Clock::time_point repeatAt{};
+    bool repeated = false;
+    std::optional<Key> detect(float x,float y,bool pressed);
 public:
     bool isArmed() const { return armed; }
-    std::optional<Key> sample(float x, float y, bool pressed);
+    std::optional<Key> sample(float x,float y,bool pressed,bool allowRepeat = false,
+                              Clock::time_point now = Clock::now(),
+                              std::chrono::milliseconds repeatInterval = std::chrono::milliseconds(300));
+    bool repeatedStep() const { return repeated; }
 };
 
 class Buffer {
@@ -65,7 +75,9 @@ class Editor {
     int branch = -1;
     int cursor = 0;
     std::string code;
+    std::vector<std::wstring> symbols{L"、",L"。",L"！",L"？",L"ー"};
     bool operations() const;
+    bool symbolMenu() const;
     int count() const;
     void reset();
     std::wstring item(int index) const;
@@ -73,6 +85,7 @@ class Editor {
 public:
     std::vector<Phrase> phrases;
     bool openPhrases();
+    bool setSymbols(std::vector<std::wstring> values);
     bool inPhrases() const { return browsing; }
     const Phrase* selectedPhrase() const { return browsing ? &phrases[cursor] : nullptr; }
     const std::wstring& payload(Effect effect) const {
@@ -82,6 +95,7 @@ public:
     void cancelNavigation() { reset(); }
     Buffer& composition() { return buffer; }
     bool choosing() const { return buffer.selecting; }
+    bool canRepeatVertical() const;
     Effect step(Key key);
     std::wstring inputLanguage() const;
     std::wstring language() const;

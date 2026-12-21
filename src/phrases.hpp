@@ -5,7 +5,8 @@
 #include <fstream>
 
 namespace osdey {
-inline std::vector<Phrase> readPhrases(std::istream& file) {
+inline std::vector<Phrase> readPhrases(std::istream& file,bool* valid = nullptr) {
+    if (valid) *valid = false;
     std::vector<Phrase> list;
     std::string line;
     while (std::getline(file,line)) {
@@ -19,8 +20,31 @@ inline std::vector<Phrase> readPhrases(std::istream& file) {
         for (auto c:text) if (c<32 || (c>=127 && c<=159)) return {};
         list.push_back({text,line[0]=='S'});
     }
+    if (valid) *valid = file.eof() && !file.bad();
     return list;
 }
+inline std::optional<std::vector<std::wstring>> readSymbols(std::istream& file) {
+    bool valid = false;
+    const auto entries = readPhrases(file,&valid);
+    if (!valid) return {};
+    std::vector<std::wstring> symbols;
+    for (const auto& entry : entries) {
+        if (entry.immediate) return {};
+        symbols.push_back(entry.text);
+    }
+    return symbols;
+}
+
+inline void loadSymbols(Editor& editor) {
+    if (auto base = _wgetenv(L"LOCALAPPDATA")) {
+        const auto path = std::filesystem::path(base)/"OSDey"/"symbols.tsv";
+        std::error_code ec;
+        if (std::filesystem::file_size(path,ec)>1024 || ec) return;
+        std::ifstream file(path,std::ios::binary);
+        if (auto symbols = readSymbols(file)) editor.setSymbols(std::move(*symbols));
+    }
+}
+
 inline std::vector<Phrase> loadPhrases() {
     if (auto base = _wgetenv(L"LOCALAPPDATA")) {
         auto path = std::filesystem::path(base)/"OSDey"/"phrases.tsv";

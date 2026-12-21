@@ -96,6 +96,46 @@ void releaseAfterSend() {
     CHECK(ready(760,0));
 }
 
+void characterRepeat() {
+    using namespace std::chrono;
+    Detector d;
+    Editor e;
+    auto sample = [&](int ms,float x,float y) {
+        auto key = d.sample(x,y,false,e.canRepeatVertical(),steady_clock::time_point{}+milliseconds(ms));
+        if (key) e.step(*key);
+        return key;
+    };
+    CHECK(!sample(0,0,0) && sample(10,0,-1)==Key::down);
+    CHECK(e.selected()==L"か行" && !d.repeatedStep());
+    CHECK(!sample(359,0,-1) && sample(360,0,-1)==Key::down && d.repeatedStep());
+    CHECK(!sample(500,0,-1) && e.selected()==L"さ行" && !d.repeatedStep());
+    CHECK(!sample(510,0,0) && sample(520,1,0)==Key::right);
+    CHECK(e.canRepeatVertical() && e.selected()==L"さ" && !sample(550,1,0));
+    CHECK(!sample(560,0,0) && sample(570,0,-1)==Key::down);
+    CHECK(!sample(919,0,-1) && sample(920,0,-1)==Key::down && d.repeatedStep());
+    CHECK(e.selected()==L"す" && !sample(1219,0,-1));
+    CHECK(sample(1220,0,-1)==Key::down && d.repeatedStep() && e.selected()==L"せ");
+    CHECK(!sample(1240,0,0) && !sample(1250,0,0));
+    CHECK(sample(1260,1,0)==Key::right && e.text()==L"せ");
+    CHECK(!sample(1800,1,0) && e.canRepeatVertical());
+    run(e,"UR");
+    CHECK(!e.canRepeatVertical());
+    e.phrases.push_back({L"うん",true});
+    CHECK(e.openPhrases() && !e.canRepeatVertical());
+    Editor alphabet;
+    alphabet.step(Key::click);
+    CHECK(alphabet.canRepeatVertical());
+    Editor morse(true);
+    morse.step(Key::click);
+    CHECK(!morse.canRepeatVertical());
+    Detector fast;
+    auto configured = [&](int ms,float y) {
+        return fast.sample(0,y,false,true,steady_clock::time_point{}+milliseconds(ms),milliseconds(150));
+    };
+    CHECK(!configured(0,0) && configured(10,1)==Key::up);
+    CHECK(configured(360,1)==Key::up && !configured(509,1) && configured(510,1)==Key::up);
+}
+
 void directions() {
     Detector d;
     CHECK(!d.isArmed());
@@ -260,6 +300,23 @@ void shortcuts() {
     CHECK(run(m,"RUUR")==Effect::unavailable);
 }
 
+void customSymbols() {
+    Editor e;
+    std::istringstream config("I\t★\r\nI\t！\r\nI\t😀\r\n");
+    auto symbols = readSymbols(config);
+    CHECK(symbols && e.setSymbols(std::move(*symbols)));
+    CHECK(run(e,"DDDDDDR")==Effect::none);
+    CHECK(e.selected()==L"★" && e.above()==L"😀" && e.below()==L"！");
+    CHECK(run(e,"UR")==Effect::none && e.text()==L"😀");
+    CHECK(run(e,"L")==Effect::none && e.text().empty());
+    CHECK(!e.setSymbols({L"二文字"}));
+    CHECK(e.setSymbols({}));
+    CHECK(run(e,"DDDDDDR")==Effect::unavailable);
+    CHECK(e.selected()==L"あ行");
+    std::istringstream invalid("S\t★\r\n");
+    CHECK(!readSymbols(invalid));
+}
+
 void loopback() {
     auto packet = [](const std::wstring& s) { return osdey::packet(s,Output::post); };
     CHECK(packet(L"").empty());
@@ -332,10 +389,12 @@ int main() {
         holdButton();
         gestures();
         releaseAfterSend();
+        characterRepeat();
         directions();
         trees();
         editing();
         shortcuts();
+        customSymbols();
         loopback();
         std::cout << "PASS: detector, trees, editing, OSC bytes and UDP loopback\n";
     } catch (const std::exception& e) {

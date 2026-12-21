@@ -41,4 +41,9 @@ int main() {
     const OverlayCard minimal{true,L"投稿オン",{}};
     const auto brief = render(L"JP",L"",L"きょうは",nullptr,{},&minimal);
     if (!textures.upload(brief,minimalHeight,cardWidth)) return 9;
+    const auto full = render(L"JP",L"うん",std::wstring(40,L'あ'),&neighbors,{},&compact);
+    if (full.size()!=size_t(width*fullHeight) || full.front()!=0 ||
+        full[width/2]!=card[cardWidth/2] ||
+        (full[130*width+22]&0xff)<= (full[70*width+22]&0xff)) return 10;
+    if (!textures.upload(full,fullHeight,width)) return 11;
 }

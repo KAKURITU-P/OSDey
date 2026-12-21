@@ -56,7 +56,7 @@ bool overrideEnabled() {
 enum class Display { full, compact, minimal, hidden };
 
 int run(const std::string& side, bool morse, Output mode, bool allowTest, Display display, bool diag,
-        int holdMs, bool haptics, bool managed, bool live, bool raw, bool shortcuts, bool showTyping, Placement placement) {
+        int holdMs, int repeatMs, bool haptics, bool managed, bool live, bool raw, bool shortcuts, bool showTyping, Placement placement) {
     wchar_t path[32768];
     const auto n = GetModuleFileNameW(nullptr,path,32768);
     if (!n || n >= 32768) throw std::runtime_error("Executable path unavailable");
@@ -138,6 +138,7 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
     Mozc mozc(live && !diag);
     Editor editor(morse,mozc.available());
     editor.phrases = loadPhrases();
+    loadSymbols(editor);
     Detector detector;
     OverrideTrial trial;
     HoldButton hold;
@@ -273,7 +274,10 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
                     vibrate(false);
                 }
             } else if (editing) {
-                const auto key = detector.sample(stick.x,stick.y,pressed);
+                const auto key = detector.sample(stick.x,stick.y,pressed,editor.canRepeatVertical() && press != Press::tap,
+                                                 Clock::now(),std::chrono::milliseconds(repeatMs));
+                if (pulse && detector.repeatedStep())
+                    input->TriggerHapticVibrationAction(pulse,0,.020f,130,.30f,active.ulRestrictedToDevice);
                 if (press == Press::tap) {
                     editor.step(Key::click);
                     fromStandby = false;
@@ -332,11 +336,12 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
             check(osd->HideOverlay(id),"HideOverlay");
             shown = false;
         }
-        const bool useCard = !diag && (display == Display::compact || display == Display::minimal);
+        const bool full = display == Display::full;
+        const bool useCard = !diag && display != Display::hidden;
         const auto* phrase = editor.selectedPhrase();
         OverlayCard card;
         card.minimal = display == Display::minimal && !phrase;
-        card.state = mode == Output::post ? L"投稿オン" : mode == Output::draft ? L"下書き" : L"練習";
+        card.state = mode == Output::post ? L"OSC" : mode == Output::draft ? L"下書き" : L"練習";
         if (showingNotice) card.state = notice;
         else if (editor.composition().pending() && !card.minimal) card.state += L"  未確定";
         if (phrase)
@@ -346,12 +351,8 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
             ? editor.composition().kana() : std::wstring{};
         auto label = useCard ? (phrase ? phrase->text : editor.selected())
             : editor.inPhrases() || editor.choosing() ? editor.selected() : editor.label();
-        const bool full = display == Display::full;
         Neighbors neighbors;
-        if (full) {
-            label = editor.selected();
-            neighbors = {editor.above(), editor.below()};
-        }
+        if (full) neighbors = {editor.above(), editor.below()};
         const auto header = editor.inputLanguage() + L"   " + (showingNotice ? notice : status);
         if (diag && Clock::now() >= nextReport) {
             nextReport = Clock::now() + std::chrono::milliseconds(100);
@@ -372,7 +373,7 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
                                      diag ? report : editor.text(),full ? &neighbors : nullptr,reading,
                                      useCard ? &card : nullptr);
                 const int rows = full ? fullHeight : useCard && card.minimal ? minimalHeight : height;
-                check(texture.submit(system,osd,id,pixels,rows,useCard ? cardWidth : width),"Overlay texture");
+                check(texture.submit(system,osd,id,pixels,rows,useCard && !full ? cardWidth : width),"Overlay texture");
                 if (!shown) check(osd->ShowOverlay(id),"ShowOverlay");
                 shown = true;
             }
@@ -417,7 +418,7 @@ int main(int argc,char** argv) {
         bool morse=false, test=false, diag=false;
         Display display = Display::compact;
         Placement placement;
-        int holdMs = 1000;
+        int holdMs = 1000, repeatMs = 300;
         bool shortcuts = true, showTyping = false;
         bool managed = false, haptics = true, live = true, raw = false;
         for (int i=1; i<argc; ++i) {
@@ -446,6 +447,12 @@ int main(int argc,char** argv) {
                 if (!placement.parse(argv[++i])) return 2;
             }
             else if (arg == "--no-haptics") haptics=false;
+            else if (arg == "--repeat-ms" && i+1 < argc) {
+                const std::string value = argv[++i];
+                if (value.empty() || value.size() > 3 || value.find_first_not_of("0123456789") != value.npos) return 2;
+                repeatMs = std::stoi(value);
+                if (repeatMs < 150 || repeatMs > 600) return 2;
+            }
             else if (arg == "--hold-ms" && i+1 < argc) {
                 const std::string value = argv[++i];
                 if (value.empty() || value.size() > 4 || value.find_first_not_of("0123456789") != value.npos) return 2;
@@ -463,7 +470,7 @@ int main(int argc,char** argv) {
             std::cerr << "OSDey is already running or unavailable.\n";
             return 3;
         }
-        return run(side,morse,mode,test,display,diag,holdMs,haptics,managed,live,raw,shortcuts,showTyping,placement);
+        return run(side,morse,mode,test,display,diag,holdMs,repeatMs,haptics,managed,live,raw,shortcuts,showTyping,placement);
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

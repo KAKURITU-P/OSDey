@@ -17,7 +17,7 @@ const vector<Row> kana = {
     {L"た行", L"たちつてと", {{L"濁音", L"だぢづでど"}}},
     {L"な行", L"なにぬねの", {}},
     {L"は行", L"はひふへほ", {{L"濁音", L"ばびぶべぼ"}, {L"半濁音", L"ぱぴぷぺぽ"}}},
-    {L"記号", L"、。！？ー", {}},
+    {L"記号", L"", {}},
     {L"ま行", L"まみむめも", {}},
     {L"や行", L"やゆよ", {{L"小文字", L"ゃゅょ"}}},
     {L"ら行", L"らりるれろ", {}},
@@ -40,7 +40,31 @@ wchar_t decode(const std::string& code) {
 }
 }
 
-std::optional<Key> Detector::sample(float x, float y, bool pressed) {
+std::optional<Key> Detector::sample(float x,float y,bool pressed,bool allowRepeat,Clock::time_point now,
+                                    std::chrono::milliseconds repeatInterval) {
+    repeated = false;
+    const auto key = detect(x,y,pressed);
+    if (!allowRepeat || key) {
+        held.reset();
+        if (allowRepeat && (key == Key::up || key == Key::down)) {
+            held = key;
+            repeatAt = now + std::chrono::milliseconds(350);
+        }
+        return key;
+    }
+    if (!held) return {};
+    const float along = *held == Key::up ? y : -y;
+    if (pressed || !std::isfinite(x) || !std::isfinite(y) || along < 0.55f || along-std::abs(x) < 0.15f) {
+        held.reset();
+        return {};
+    }
+    if (now < repeatAt) return {};
+    repeatAt = now + repeatInterval;
+    repeated = true;
+    return held;
+}
+
+std::optional<Key> Detector::detect(float x,float y,bool pressed) {
     const float ax = std::abs(x), ay = std::abs(y);
     if (!std::isfinite(ax) || !std::isfinite(ay)) {
         armed = false;
@@ -169,12 +193,36 @@ bool Editor::operations() const {
     return row == int((english ? latin : kana).size());
 }
 
+bool Editor::symbolMenu() const {
+    constexpr int symbolRow = 6;
+    return !english && row == symbolRow;
+}
+
+bool Editor::setSymbols(vector<wstring> values) {
+    if (values.size()>32) return false;
+    for (const auto& symbol : values) {
+        if (symbol.size()==2 && symbol[0]>=0xd800 && symbol[0]<=0xdbff &&
+            symbol[1]>=0xdc00 && symbol[1]<=0xdfff) continue;
+        if (symbol.size()!=1) return false;
+        const auto c = symbol.front();
+        if (c<=32 || (c>=127 && c<=159) || (c>=0xd800 && c<=0xdfff)) return false;
+    }
+    symbols = std::move(values);
+    return true;
+}
+
+bool Editor::canRepeatVertical() const {
+    if (browsing || choosing() || operations() || (english && morse)) return false;
+    return !symbolMenu();
+}
+
 int Editor::count() const {
     if (browsing) return int(phrases.size());
     if (choosing()) return buffer.size();
     const auto& rows = english ? latin : kana;
     if (row < 0) return int(rows.size()) + 1;
     if (operations()) return int(commands.size());
+    if (symbolMenu()) return int(symbols.size());
     const Row& r = rows[row];
     return branch < 0 ? int(r.letters.size() + r.extra.size())
                       : int(r.extra[branch].letters.size());
@@ -210,6 +258,7 @@ wstring Editor::item(int index) const {
     if (browsing) return (phrases[index].immediate ? L"→ 即送 " : L"→ 挿入 ") + phrases[index].text;
     if (choosing()) return buffer.option(index);
     if (operations()) return commands[index];
+    if (symbolMenu()) return symbols[index];
     if (english && morse) {
         if (code.empty()) return L"Root";
         wchar_t c = decode(code);
@@ -234,6 +283,10 @@ Effect Editor::select() {
     Effect result = Effect::none;
     if (row < 0) {
         row = cursor;
+        if (symbolMenu() && symbols.empty()) {
+            reset();
+            return Effect::unavailable;
+        }
         cursor = 0;
         return result;
     }
@@ -270,6 +323,10 @@ Effect Editor::select() {
         case 5: english = !english; break;
         default: result = Effect::unavailable;
         }
+    } else if (symbolMenu()) {
+        const auto& symbol = symbols[cursor];
+        if (symbol==L"ー") buffer.append(L'ー');
+        else buffer.insertLiteral(symbol);
     } else {
         const Row& r = (english ? latin : kana)[row];
         if (branch >= 0) buffer.append(r.extra[branch].letters[cursor]);
