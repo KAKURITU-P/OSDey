@@ -74,6 +74,7 @@ public:
     std::vector<Phrase> phrases;
     bool openPhrases();
     bool inPhrases() const { return browsing; }
+    const Phrase* selectedPhrase() const { return browsing ? &phrases[cursor] : nullptr; }
     const std::wstring& payload(Effect effect) const {
         return effect == Effect::quick ? outgoing : text();
     }

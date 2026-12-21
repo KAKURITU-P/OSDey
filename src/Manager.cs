@@ -210,7 +210,7 @@ sealed class Manager : Form {
                         "Wrist  /  手首","Head  /  視界に固定");
         anchor.Width = 312;
         hint = Caption("",562,134,322,34,10,teal);
-        string[] names = {"左右","上下","前後","表示幅","不透明度"};
+        string[] names = {"左右","上下","前後","幅（Full基準）","不透明度"};
         int[] min = {-50,-50,-50,10,10};
         int[] max = {50,50,50,80,100};
         for (int i=0; i<bars.Length; ++i) {
@@ -240,7 +240,7 @@ sealed class Manager : Form {
 
     public Manager() {
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        Text = "OSDey   /   v0.1.0-Beta1";
+        Text = "OSDey   /   v0.1.0-Beta2";
         Font = new Font("Yu Gothic UI",11);
         BackColor = Color.FromArgb(242,247,248);
         ForeColor = ink;
@@ -250,7 +250,7 @@ sealed class Manager : Form {
         ClientSize = new Size(906,610);
         PlacementPanel();
         Caption("OSDey",32,16,228,50,24,ink,true);
-        Caption("v0.1.0-Beta1",387,26,127,30,10,teal,true);
+        Caption("v0.1.0-Beta2",387,26,127,30,10,teal,true);
         state = Caption("停止中",32,77,472,34,15,teal,true);
         detail = Caption("SteamVRを起動し、使用する手を選んでください。",32,113,472,30,10,ink);
         hand = Choice("スティック",32,164,"右手","左手");

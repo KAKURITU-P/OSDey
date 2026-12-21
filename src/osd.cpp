@@ -1,12 +1,15 @@
 #include "osd.hpp"
 #include <windows.h>
 #include <stdexcept>
+#include <algorithm>
 
 namespace osdey {
 // Grayscale BGRA and RGBA coincide. Supply opaque alpha after GDI draws the glyphs.
 std::vector<std::uint32_t>& render(const std::wstring& status, const std::wstring& label,
-                                  const std::wstring& text, const Neighbors* neighbors, const std::wstring& reading) {
-    const int rows = neighbors ? fullHeight : height;
+                                  const std::wstring& text, const Neighbors* neighbors,
+                                  const std::wstring& reading, const OverlayCard* card) {
+    const int rows = neighbors ? fullHeight : card && card->minimal ? minimalHeight : height;
+    const int columns = card ? cardWidth : width;
     struct Canvas {
         std::vector<std::uint32_t> out;
         void* pixels = nullptr;
@@ -42,23 +45,29 @@ std::vector<std::uint32_t>& render(const std::wstring& status, const std::wstrin
     };
     static thread_local Canvas canvas;
     auto& [out,pixels,dc,bitmap,font,candidate,small] = canvas;
-    out.resize(width*rows);
+    out.resize(columns*rows);
     bool ok = false;
     if (dc && bitmap && font && candidate && small && pixels) {
         auto oldBitmap = SelectObject(dc, bitmap);
         auto oldFont = SelectObject(dc, font);
-        RECT rect{0,0,width,rows};
-        FillRect(dc,&rect,static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+        RECT rect{0,0,columns,rows};
+        SetDCBrushColor(dc,card ? RGB(31,31,31) : RGB(0,0,0));
+        FillRect(dc,&rect,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, RGB(190,190,190));
-        auto line = [target=canvas.dc](const std::wstring& value,int top,int bottom) {
+        auto draw = [target=canvas.dc](const std::wstring& value,RECT box,UINT align) {
             if (value.empty()) return true;
-            RECT box{20,top,width-20,bottom};
             return DrawTextW(target,value.c_str(),int(value.size()),&box,
-                             DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS) != 0;
+                             align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS) != 0;
+        };
+        auto line = [&](const std::wstring& value,int top,int bottom) {
+            return draw(value,{20,top,columns-20,bottom},DT_LEFT);
         };
         SelectObject(dc,small);
-        ok = line(status,4,42);
+        if (card) {
+            ok = draw(status,{20,8,116,44},DT_LEFT) &&
+                 draw(card->state,{122,8,columns-20,44},DT_RIGHT);
+        } else ok = line(status,4,42);
         SelectObject(dc,font);
         if (neighbors) {
             auto center = [target=canvas.dc](const std::wstring& value, int top) {
@@ -74,7 +83,14 @@ std::vector<std::uint32_t>& render(const std::wstring& status, const std::wstrin
             if (!reading.empty()) SelectObject(dc,candidate);
             ok = ok && center(label,108);
             SetTextColor(dc,RGB(255,255,255));
-        } else {
+        } else if (card && !card->minimal) {
+            SetTextColor(dc,RGB(255,255,255));
+            SelectObject(dc,candidate);
+            const int end = card->action.empty() ? columns-20 : columns-186;
+            ok = ok && draw(label,{20,46,end,104},DT_LEFT);
+            SelectObject(dc,small);
+            ok = ok && draw(card->action,{end+8,46,columns-20,104},DT_RIGHT);
+        } else if (!card) {
             SetTextColor(dc,RGB(255,255,255));
             if (!reading.empty()) SelectObject(dc,candidate);
             ok = ok && line(label,48,102);
@@ -100,7 +116,7 @@ std::vector<std::uint32_t>& render(const std::wstring& status, const std::wstrin
             auto next = body.back() + glyph;
             SIZE extent{};
             if (!GetTextExtentPoint32W(dc,next.c_str(),int(next.size()),&extent)) ok = false;
-            if (extent.cx > width-74 && !body.back().empty()) body.push_back(std::move(glyph));
+            if (extent.cx > columns-74 && !body.back().empty()) body.push_back(std::move(glyph));
             else body.back() = std::move(next);
             i += count;
         }
@@ -108,12 +124,20 @@ std::vector<std::uint32_t>& render(const std::wstring& status, const std::wstrin
         const size_t start = body.size()>maxLines ? body.size()-maxLines : 0;
         if (start) body[start].insert(0,L"…");
         for (size_t i=start;i<body.size();++i) {
-            const int top = (neighbors ? 248 : 132) + int(i-start)*32;
+            const int top = (neighbors ? 248 : card && card->minimal ? 46 : 132) + int(i-start)*32;
             ok = ok && line(body[i],top,top+32);
         }
         GdiFlush();
         const auto* src = static_cast<const std::uint32_t*>(pixels);
-        for (size_t i = 0; i < out.size(); ++i) out[i] = src[i] | 0xff000000u;
+        for (int y=0;y<rows;++y) {
+            for (int x=0;x<columns;++x) {
+                constexpr int radius = 16;
+                const int dx = std::max(0,radius-std::min(x,columns-1-x));
+                const int dy = std::max(0,radius-std::min(y,rows-1-y));
+                const bool transparent = card && dx*dx+dy*dy > radius*radius;
+                out[y*columns+x] = transparent ? 0 : src[y*width+x] | 0xff000000u;
+            }
+        }
         SelectObject(dc,oldFont);
         SelectObject(dc,oldBitmap);
     }

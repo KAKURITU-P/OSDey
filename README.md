@@ -4,6 +4,10 @@
 
 Alphaの最終スナップショットは [V0.1.0-Alpha1-6](https://github.com/KAKURITU-P/OSDey/releases/tag/V0.1.0-Alpha1-6) です。Betaの変更は main から作業ブランチを切り、GitHubのPRで差分、テスト結果、実機確認の有無を記録します。統合したコミットを基準に配布ビルドとタグを作ります。
 
+## v0.1.0-Beta2
+
+[VR内の表示](docs/beta2.md) ｜ Compactの文字を大きくし、上段に言語と投稿状態を表示します。
+
 ## v0.1.0-Beta1
 
 [WindowsセットアップとVRChat連動](docs/beta1.md) ｜ インストール先、ショートカット、Node.jsの同梱と管理画面の起動設定。

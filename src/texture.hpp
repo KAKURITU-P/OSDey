@@ -9,7 +9,7 @@ class OverlayTexture {
     ID3D11Device* device{};
     ID3D11DeviceContext* context{};
     ID3D11Texture2D* frames[2]{};
-    int rows = 0, next = 0;
+    int columns = 0, rows = 0, next = 0;
     bool fallback = false;
     void releaseFrames() {
         for (auto& frame : frames) {
@@ -41,11 +41,11 @@ public:
         if (gpu) gpu->Release();
         return SUCCEEDED(hr);
     }
-    ID3D11Texture2D* upload(const std::vector<std::uint32_t>& pixels,int h) {
-        if (!device || (h != height && h != fullHeight) || pixels.size() != size_t(width*h)) return nullptr;
-        if (rows != h) {
+    ID3D11Texture2D* upload(const std::vector<std::uint32_t>& pixels,int h,int w = width) {
+        if (!device || w<=0 || h<=0 || pixels.size() != size_t(w)*size_t(h)) return nullptr;
+        if (rows != h || columns != w) {
             D3D11_TEXTURE2D_DESC desc{};
-            desc.Width = width;
+            desc.Width = w;
             desc.Height = h;
             desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
             desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -55,29 +55,30 @@ public:
             for (auto& frame : frames)
                 if (FAILED(device->CreateTexture2D(&desc,nullptr,&frame))) return nullptr;
             rows = h;
+            columns = w;
         }
         auto frame = frames[next];
         next ^= 1;
-        context->UpdateSubresource(frame,0,nullptr,pixels.data(),width*4,0);
+        context->UpdateSubresource(frame,0,nullptr,pixels.data(),w*4,0);
         context->Flush();
         return SUCCEEDED(device->GetDeviceRemovedReason()) ? frame : nullptr;
     }
     vr::EVROverlayError submit(vr::IVRSystem* system,vr::IVROverlay* osd,vr::VROverlayHandle_t id,
-                              std::vector<std::uint32_t>& pixels,int h) {
+                              std::vector<std::uint32_t>& pixels,int h,int w = width) {
         if (!fallback) {
             if (!device) {
                 int32_t index = -1;
                 system->GetDXGIOutputInfo(&index);
                 init(index);
             }
-            if (auto frame = upload(pixels,h)) {
+            if (auto frame = upload(pixels,h,w)) {
                 vr::Texture_t texture{frame,vr::TextureType_DirectX,vr::ColorSpace_Gamma};
                 auto err = osd->SetOverlayTexture(id,&texture);
                 if (err == vr::VROverlayError_None) return err;
             }
             fallback = true;
         }
-        return osd->SetOverlayRaw(id,pixels.data(),width,h,4);
+        return osd->SetOverlayRaw(id,pixels.data(),w,h,4);
     }
 };
 }
