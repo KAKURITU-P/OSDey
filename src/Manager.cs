@@ -239,6 +239,7 @@ sealed class Manager : Form {
     }
 
     public Manager() {
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Text = "OSDey   /   v0.1.0-Alpha6";
         Font = new Font("Yu Gothic UI",11);
         BackColor = Color.FromArgb(242,247,248);

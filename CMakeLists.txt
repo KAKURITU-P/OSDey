@@ -55,11 +55,12 @@ if(OSDEY_VR)
   set(manager "${CMAKE_CURRENT_BINARY_DIR}/OSDey-Manager.exe")
   file(TO_NATIVE_PATH "${manager}" native_manager)
   file(TO_NATIVE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/src/Manager.cs" manager_source)
+  file(TO_NATIVE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/osdey.ico" manager_icon)
   add_custom_command(OUTPUT "${manager}"
     COMMAND "${CSC_EXECUTABLE}" /nologo /target:winexe /platform:x64 /codepage:65001
       /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll
-      "/out:${native_manager}" "${manager_source}"
-    DEPENDS src/Manager.cs VERBATIM)
+      "/win32icon:${manager_icon}" "/out:${native_manager}" "${manager_source}"
+    DEPENDS src/Manager.cs assets/osdey.ico VERBATIM)
   add_custom_target(manager_app ALL DEPENDS "${manager}")
   add_dependencies(manager_app osdey-vr)
   add_test(NAME manager-options COMMAND "${manager}" --check)
