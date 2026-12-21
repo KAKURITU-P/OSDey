@@ -152,6 +152,8 @@ sealed class Manager : Form {
     readonly Label state, detail, route;
     readonly Button run, cycle, phrases, symbols;
     Process worker;
+    MonitorChannel monitorChannel;
+    InputMonitor inputMonitor;
     bool closing, stopping;
     string failure;
 
@@ -258,7 +260,9 @@ sealed class Manager : Form {
             bars[i].ValueChanged += delegate { Adjust(b); };
             Controls.Add(bars[i]);
         }
-        var reset = ActionButton("この方式を初期値に戻す",534,526,218,36);
+        var reset = ActionButton("この方式を初期値に戻す",534,526,194,36);
+        var monitorButton = ActionButton("入力モニターを開く",742,526,150,36);
+        monitorButton.Click += delegate { OpenInputMonitor(); };
         string[] axes = {"上下傾き（°）","左右向き（°）","画面傾き（°）"};
         for (int axis=0;axis<rotation.Length;++axis) {
             int index=axis, x=534+axis*120;
@@ -363,6 +367,10 @@ sealed class Manager : Form {
                 display.SelectedIndex = next[display.SelectedIndex];
             }
         };
+        FormClosed += delegate {
+            if (inputMonitor != null) inputMonitor.Close();
+            DisconnectMonitor();
+        };
         FormClosing += delegate(object sender, FormClosingEventArgs args) {
             if (worker != null) {
                 args.Cancel = true;
@@ -460,6 +468,26 @@ sealed class Manager : Form {
         else if (line.Contains("INPUT")) state.Text = "入力中   長押しで待機に戻る";
         detail.Text = line;
     }
+    void OpenInputMonitor() {
+        if (inputMonitor != null) {
+            if (inputMonitor.WindowState==FormWindowState.Minimized)
+                inputMonitor.WindowState=FormWindowState.Normal;
+            inputMonitor.Activate();
+            return;
+        }
+        var window = new InputMonitor();
+        inputMonitor = window;
+        window.FormClosed += delegate { inputMonitor = null; };
+        window.Connect(monitorChannel);
+        window.Show();
+    }
+
+    void DisconnectMonitor() {
+        if (inputMonitor != null) inputMonitor.Connect(null);
+        if (monitorChannel != null) monitorChannel.Dispose();
+        monitorChannel = null;
+    }
+
     void StartWorker() {
         foreach (var other in Process.GetProcessesByName("osdey-vr")) {
             using (other) {
@@ -471,8 +499,18 @@ sealed class Manager : Form {
             }
         }
         string file = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"osdey-vr.exe");
+        string arguments = Arguments();
+        try {
+            monitorChannel = new MonitorChannel();
+            if (inputMonitor != null) inputMonitor.Connect(monitorChannel);
+            arguments += " --monitor-map " + monitorChannel.Token;
+        } catch (IOException) {
+            DisconnectMonitor();
+        } catch (UnauthorizedAccessException) {
+            DisconnectMonitor();
+        }
         var child = new Process();
-        child.StartInfo = new ProcessStartInfo(file,Arguments()) {
+        child.StartInfo = new ProcessStartInfo(file,arguments) {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
             RedirectStandardOutput = true, RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
@@ -500,6 +538,7 @@ sealed class Manager : Form {
                     int exit = child.ExitCode;
                     child.Dispose();
                     worker = null;
+                    DisconnectMonitor();
                     Busy(false);
                     state.Text = exit == 0 ? "停止中" : "起動または接続に失敗";
                     detail.Text = exit == 0 ? "待機を開始できます。" : failure + " (" + exit + ")";
@@ -509,6 +548,7 @@ sealed class Manager : Form {
         } catch (Exception e) {
             child.Dispose();
             worker = null;
+            DisconnectMonitor();
             Busy(false);
             state.Text = "起動できません";
             detail.Text = e.Message;

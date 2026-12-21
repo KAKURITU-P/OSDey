@@ -1,5 +1,6 @@
 #include "osc.hpp"
 #include "hold.hpp"
+#include "monitor.hpp"
 #include "mozc.hpp"
 #include "phrases.hpp"
 #include "texture.hpp"
@@ -55,8 +56,20 @@ bool overrideEnabled() {
 
 enum class Display { full, compact, minimal, hidden };
 
+MonitorEvent directionEvent(Key key,bool repeated) {
+    switch (key) {
+        case Key::up: return repeated ? MonitorEvent::repeatUp : MonitorEvent::up;
+        case Key::down: return repeated ? MonitorEvent::repeatDown : MonitorEvent::down;
+        case Key::left: return MonitorEvent::left;
+        case Key::right: return MonitorEvent::right;
+        case Key::click: return MonitorEvent::tap;
+    }
+    return MonitorEvent::none;
+}
+
 int run(const std::string& side, bool morse, Output mode, bool allowTest, Display display, bool diag,
-        int holdMs, int repeatMs, bool haptics, bool managed, bool live, bool raw, bool shortcuts, bool showTyping, Placement placement) {
+        int holdMs, int repeatMs, bool haptics, bool managed, bool live, bool raw, bool shortcuts, bool showTyping, Placement placement,
+        const std::string& monitorToken) {
     wchar_t path[32768];
     const auto n = GetModuleFileNameW(nullptr,path,32768);
     if (!n || n >= 32768) throw std::runtime_error("Executable path unavailable");
@@ -140,6 +153,7 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
     editor.phrases = loadPhrases();
     loadSymbols(editor);
     Detector detector;
+    MonitorWriter monitor(monitorToken);
     OverrideTrial trial;
     HoldButton hold;
     const bool legacy = diag || allowTest;
@@ -237,6 +251,7 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
         clickAvailable = button.bActive;
         const bool pressed = clickAvailable && button.bState;
         if (!clickAvailable) trial.cancel();
+        MonitorEvent recognized = MonitorEvent::none;
         bool activity = false;
         bool endTyping = false;
         if (!legacy) {
@@ -252,6 +267,7 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
                 if (afterSend->ready(Clock::now(),stick.x,stick.y,pressed)) setEditing(false);
             } else if (press == Press::hold) {
                 if (editing || overrideEnabled()) {
+                    recognized = MonitorEvent::hold;
                     setEditing(!editing);
                     notice.clear();
                 } else {
@@ -266,7 +282,7 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
                         fromStandby = true;
                     }
                     detector = {};
-                    editor.openPhrases();
+                    if (editor.openPhrases()) recognized = MonitorEvent::twice;
                     notice.clear();
                 } else {
                     notice = L"SteamVR override OFF";
@@ -279,10 +295,12 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
                 if (pulse && detector.repeatedStep())
                     input->TriggerHapticVibrationAction(pulse,0,.020f,130,.30f,active.ulRestrictedToDevice);
                 if (press == Press::tap) {
+                    recognized = MonitorEvent::tap;
                     editor.step(Key::click);
                     fromStandby = false;
                     notice.clear();
                 }
+                if (key && *key != Key::click) recognized = directionEvent(*key,detector.repeatedStep());
                 if (key && fromStandby && *key == Key::left) {
                     setEditing(false);
                     notice.clear();
@@ -310,11 +328,27 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
             editor.cancelNavigation();
             notice.clear();
         } else if (auto key = detector.sample(stick.x,stick.y,pressed)) {
+            recognized = directionEvent(*key,false);
             const auto effect = editor.step(*key);
             notice = handle(effect,editor,mode);
             noticeUntil = Clock::now() + std::chrono::milliseconds(1500);
         }
         typing.update(Clock::now(), showTyping && mode == Output::post && editing && !endTyping && !afterSend, activity);
+        if (const auto now = Clock::now(); monitor.wantsFrame(now,recognized)) {
+            LONG flags = 0;
+            if (side=="left") flags |= monitorLeft;
+            if (stick.bActive && std::isfinite(stick.x) && std::isfinite(stick.y)) flags |= monitorAxis;
+            if (clickAvailable) flags |= monitorButton;
+            if (pressed) flags |= monitorPressed;
+            if (editing) flags |= monitorEditing;
+            if (dashboard) flags |= monitorDashboard;
+            if (editing && !afterSend && detector.isArmed()) flags |= monitorArmed;
+            const auto language = editor.inputLanguage();
+            monitor.publish(now,{flags, flags&monitorAxis ? stick.x : 0.f, flags&monitorAxis ? stick.y : 0.f,
+                hold.progress(now,std::chrono::milliseconds(holdMs)), language==L"JP" ? 0L : language==L"Morse" ? 2L : 1L,
+                static_cast<LONG>(mode), 0, 0, Detector::neutralRadius, Detector::directionThreshold,
+                Detector::dominanceMargin, Detector::repeatThreshold});
+        }
         mozc.update(editor.composition());
         if (!mozc.available()) editor.composition().live = false;
         std::wstring status = hand;
@@ -413,7 +447,7 @@ int main(int argc,char** argv) {
             } else std::cout << "Background check: " << vr::VR_GetVRInitErrorAsSymbol(error) << '\n';
             return 0;
         }
-        std::string side;
+        std::string side, monitorToken;
         Output mode = Output::dry;
         bool morse=false, test=false, diag=false;
         Display display = Display::compact;
@@ -443,6 +477,7 @@ int main(int argc,char** argv) {
             }
             else if (arg == "--diag") diag=true;
             else if (arg == "--managed") managed=true;
+            else if (arg == "--monitor-map" && i+1 < argc) monitorToken=argv[++i];
             else if (arg == "--anchor" && i+1 < argc) {
                 if (!placement.parse(argv[++i])) return 2;
             }
@@ -470,7 +505,7 @@ int main(int argc,char** argv) {
             std::cerr << "OSDey is already running or unavailable.\n";
             return 3;
         }
-        return run(side,morse,mode,test,display,diag,holdMs,repeatMs,haptics,managed,live,raw,shortcuts,showTyping,placement);
+        return run(side,morse,mode,test,display,diag,holdMs,repeatMs,haptics,managed,live,raw,shortcuts,showTyping,placement,managed ? monitorToken : std::string{});
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;
