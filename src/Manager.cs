@@ -164,9 +164,9 @@ sealed class Manager : Form {
         return l;
     }
 
-    ComboBox Choice(string title, int x, int y, params string[] values) {
-        Caption(title,x,y,225,24,10,ink,true);
-        var c = new ComboBox { Bounds = new Rectangle(x,y+28,222,32),
+    ComboBox Choice(string title, int x, int y, int width, params string[] values) {
+        Caption(title,x,y,width,24,10,ink,true);
+        var c = new ComboBox { Bounds = new Rectangle(x,y+27,width,32),
             DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = title };
         c.Items.AddRange(values);
         c.SelectedIndex = 0;
@@ -174,10 +174,12 @@ sealed class Manager : Form {
         return c;
     }
 
-    Button ActionButton(string title, int x, int w, Color color) {
-        var b = new Button { Text = title, Bounds = new Rectangle(x,495,w,46),
-            FlatStyle = FlatStyle.Flat, BackColor = color, ForeColor = Color.White };
-        b.FlatAppearance.BorderSize = 0;
+    Button ActionButton(string title,int x,int y,int width,int height,bool primary = false) {
+        var b = new Button { Text = title, Bounds = new Rectangle(x,y,width,height),
+            FlatStyle = FlatStyle.Flat, BackColor = primary ? teal : Color.White,
+            ForeColor = primary ? Color.White : ink };
+        b.FlatAppearance.BorderColor = Color.FromArgb(197,212,218);
+        b.FlatAppearance.BorderSize = primary ? 0 : 1;
         Controls.Add(b);
         return b;
     }
@@ -192,7 +194,7 @@ sealed class Manager : Form {
     readonly NumericUpDown[] rotation = new NumericUpDown[3];
     readonly NumericUpDown repeatDelay = new NumericUpDown {
         Maximum=600, Minimum=150, Value=300, Increment=25,
-        Bounds=new Rectangle(277,591,90,30), AccessibleName="上下の順送り間隔（ms）"
+        Bounds=new Rectangle(270,248,100,30), AccessibleName="上下の順送り間隔（ms）"
     };
     readonly Timer apply = new Timer { Interval = 60 };
     ComboBox anchor;
@@ -233,35 +235,35 @@ sealed class Manager : Form {
         loading = false;
         if (worker != null && !stopping) apply.Start();
     }
-    void PlacementPanel() {
+    ComboBox PlacementPanel() {
         settings = Array.ConvertAll(defaults, a => (int[])a.Clone());
-        Controls.Add(new Panel { Bounds = new Rectangle(532,32,1,508), BackColor = Color.LightGray });
-        Caption("オーバーレイ",562,24,240,36,15,ink,true);
-        anchor = Choice("追従方式",562,76,"Billboard  /  顔を向く","Controller  /  手に固定",
+        Controls.Add(new Panel {Bounds=new Rectangle(510,117,1,439), BackColor=Color.FromArgb(211,222,227)});
+        Caption("オーバーレイ",534,116,358,32,15,ink,true);
+        var mode = Choice("表示モード",534,154,126,"Compact","Full","Minimal","Hidden");
+        anchor = Choice("追従方式",674,154,218,"Billboard  /  顔を向く","Controller  /  手に固定",
                         "Wrist  /  手首","Head  /  視界に固定");
-        anchor.Width = 312;
-        hint = Caption("",562,134,322,34,10,teal);
+        hint = Caption("",534,213,358,27,10,ink);
         string[] names = {"左右","上下","前後","幅（Full基準）","不透明度"};
         int[] min = {-50,-50,-50,10,10};
         int[] max = {50,50,50,80,100};
         for (int i=0; i<bars.Length; ++i) {
-            int b = i, y = 174 + i*62;
-            Caption(names[i],562,y,155,23,10,ink,true);
-            readings[i] = Caption("",752,y,122,23,10,teal,true);
+            int b = i, y = 251 + i*38;
+            Caption(names[i],534,y,112,29,10,ink,true);
+            readings[i] = Caption("",832,y,60,29,10,ink,true);
             readings[i].TextAlign = ContentAlignment.MiddleRight;
             bars[i] = new TrackBar { TickStyle = TickStyle.None, AutoSize = false,
-                Minimum = min[i], Maximum = max[i], Bounds = new Rectangle(554,y+24,330,32),
+                Minimum = min[i], Maximum = max[i], Bounds = new Rectangle(646,y,184,30),
                 AccessibleName = names[i], SmallChange = 1, LargeChange = 5 };
             bars[i].ValueChanged += delegate { Adjust(b); };
             Controls.Add(bars[i]);
         }
-        var reset = ActionButton("この方式を初期値に戻す",562,312,ink);
+        var reset = ActionButton("この方式を初期値に戻す",534,526,218,36);
         string[] axes = {"上下傾き（°）","左右向き（°）","画面傾き（°）"};
         for (int axis=0;axis<rotation.Length;++axis) {
-            int index=axis, x=562+axis*105;
-            Caption(axes[axis],x,545,102,25,9,ink,true);
+            int index=axis, x=534+axis*120;
+            Caption(axes[axis],x,451,110,24,9,ink,true);
             rotation[axis] = new NumericUpDown {
-                Bounds=new Rectangle(x,572,96,30), Minimum=-180, Maximum=180,
+                Bounds=new Rectangle(x,478,105,30), Minimum=-180, Maximum=180,
                 Increment=5, AccessibleName=axes[axis]
             };
             rotation[axis].ValueChanged += delegate {
@@ -282,6 +284,7 @@ sealed class Manager : Form {
             if (worker != null && !stopping) Command("P" + Placement() + "\n");
         };
         LoadPlacement();
+        return mode;
     }
 
     public Manager() {
@@ -293,41 +296,44 @@ sealed class Manager : Form {
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(906,642);
-        PlacementPanel();
-        Caption("OSDey",32,16,228,50,24,ink,true);
-        Caption("v0.1.0-Beta2",387,26,127,30,10,teal,true);
-        state = Caption("停止中",32,77,472,34,15,teal,true);
-        detail = Caption("SteamVRを起動し、使用する手を選んでください。",32,113,472,30,10,ink);
-        hand = Choice("スティック",32,164,"右手","左手");
-        alphabet = Choice("英語入力",282,164,"Alphabet","Morse");
-        display = Choice("OSD 表示",32,240,"Compact","Full","Minimal","Hidden");
-        delay = Choice("長押し時間",282,240,"1.0 秒","0.5 秒","0.8 秒","1.5 秒","2.0 秒");
-        sound = new CheckBox { Text = "操作時に振動",Checked = true,Bounds = new Rectangle(32,316,218,32) };
-        post = new CheckBox { Text = "VRChat に即時投稿",Bounds = new Rectangle(282,316,228,32) };
-        live = new CheckBox { Text = "Mozc ライブ変換", Checked = true, Bounds = new Rectangle(32,350,240,30) };
-        phrases = new Button { Text="定型文を管理", Bounds=new Rectangle(282,348,222,34),
-            BackColor=Color.White, FlatStyle=FlatStyle.Flat, ForeColor=teal };
+        ClientSize = new Size(920,642);
+        display = PlacementPanel();
+        Caption("OSDey",28,16,205,49,25,ink,true);
+        Caption("v0.1.0-Beta2",30,65,162,23,9,ink);
+        state = Caption("停止中",324,23,568,34,15,teal,true);
+        detail = Caption("SteamVRを起動し、使用する手を選んでください。",324,58,568,27,10,ink);
+        Controls.Add(new Panel {Bounds=new Rectangle(28,100,864,1), BackColor=Color.FromArgb(211,222,227)});
+
+        Caption("入力",28,116,462,32,15,ink,true);
+        hand = Choice("スティック",28,154,222,"右手","左手");
+        alphabet = Choice("英語入力",270,154,222,"Alphabet","Morse");
+        delay = Choice("長押し時間",28,221,222,"1.0 秒","0.5 秒","0.8 秒","1.5 秒","2.0 秒");
+        Caption("上下の順送り間隔（ms）",270,221,222,24,10,ink,true);
+        sound = new CheckBox { Text="操作時に振動", Checked=true, Bounds=new Rectangle(270,285,222,32) };
+        live = new CheckBox { Text="Mozc ライブ変換", Checked=true, Bounds=new Rectangle(28,285,222,32) };
+        shortcut = new CheckBox { Text="2回押しで定型文", Checked=true, Bounds=new Rectangle(28,317,222,30) };
+        post = new CheckBox { Text="VRChat に即時投稿", Bounds=new Rectangle(28,392,222,32) };
+        typing = new CheckBox { Text="入力中を通知（投稿時）", Bounds=new Rectangle(270,392,222,32) };
+        phrases = ActionButton("定型文を管理",28,524,222,36);
         phrases.Click += delegate {
             try {
                 string file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OSDey","phrases.tsv");
                 using (var form = new InputListManager(file)) form.ShowDialog(this);
             } catch (Exception ex) { MessageBox.Show(this,ex.Message,"定型文を開けません"); }
         };
-        Controls.AddRange(new Control[] {sound,post,live,phrases});
-        shortcut = new CheckBox { Text="2回押しで定型文", Checked=true, Bounds=new Rectangle(32,385,240,30) };
-        typing = new CheckBox { Text="入力中を通知（投稿時）", Bounds=new Rectangle(282,385,248,30) };
-        Controls.AddRange(new Control[] {shortcut,typing});
-        route = Caption("",32,418,490,30,10,teal,true);
+        Controls.AddRange(new Control[] {sound,post,live,shortcut,typing,repeatDelay});
+        Caption("VRChat",28,355,462,32,15,ink,true);
+        route = Caption("",28,426,464,28,10,teal,true);
         post.CheckedChanged += delegate { UpdateOutput(); };
         UpdateOutput();
-        Caption("中央で長押し   入力開始 / 待機へ戻る　　短押し   日英切替\n初期位置で左は1文字削除　送信は ↑ → →（モールスは → →）",32,448,498,44,9,ink);
-        run = ActionButton("待機を開始",32,222,teal);
-        cycle = ActionButton("表示を切り替え",282,222,ink);
+        Caption("中央で長押し   入力開始 / 待機　 短押し   日英切替\n左で削除（Root初期位置）　送信 ↑ → →（Morse → →）",534,574,358,47,9,ink);
+        Controls.Add(new Panel {Bounds=new Rectangle(28,571,864,1), BackColor=Color.FromArgb(211,222,227)});
+        run = ActionButton("待機を開始",28,586,222,38,true);
+        cycle = ActionButton("表示を切り替え",270,586,222,38);
         cycle.Enabled = false;
         var startup = new CheckBox {
             Text = "VRChatのPCVR起動時にOSDeyを待機させる",
-            Bounds = new Rectangle(32,553,510,34), Checked = Startup.Enabled()
+            Bounds = new Rectangle(28,454,462,30), Checked = Startup.Enabled()
         };
         bool updatingStartup = false;
         startup.CheckedChanged += delegate {
@@ -341,16 +347,14 @@ sealed class Manager : Form {
             }
         };
         Controls.Add(startup);
-        Caption("上下の順送り間隔（ms）",32,591,240,30,10,ink,true);
-        Controls.Add(repeatDelay);
-        symbols = new Button { Text="記号を管理", Bounds=new Rectangle(382,588,122,36) };
+        Caption("定型文と記号",28,489,462,31,15,ink,true);
+        symbols = ActionButton("記号を管理",270,524,222,36);
         symbols.Click += delegate {
             try {
                 using (var form = new InputListManager(Path.Combine(PreferencesDirectory,"symbols.tsv"),true))
                     form.ShowDialog(this);
             } catch (Exception ex) { MessageBox.Show(this,ex.Message,"記号を開けません"); }
         };
-        Controls.Add(symbols);
         run.Click += delegate { if (worker == null) StartWorker(); else StopWorker(); };
         cycle.Click += delegate {
             if (Command("D")) {
