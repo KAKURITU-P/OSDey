@@ -332,7 +332,8 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
             check(osd->HideOverlay(id),"HideOverlay");
             shown = false;
         }
-        const bool useCard = !diag && (display == Display::compact || display == Display::minimal);
+        const bool full = display == Display::full;
+        const bool useCard = !diag && display != Display::hidden;
         const auto* phrase = editor.selectedPhrase();
         OverlayCard card;
         card.minimal = display == Display::minimal && !phrase;
@@ -346,12 +347,8 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
             ? editor.composition().kana() : std::wstring{};
         auto label = useCard ? (phrase ? phrase->text : editor.selected())
             : editor.inPhrases() || editor.choosing() ? editor.selected() : editor.label();
-        const bool full = display == Display::full;
         Neighbors neighbors;
-        if (full) {
-            label = editor.selected();
-            neighbors = {editor.above(), editor.below()};
-        }
+        if (full) neighbors = {editor.above(), editor.below()};
         const auto header = editor.inputLanguage() + L"   " + (showingNotice ? notice : status);
         if (diag && Clock::now() >= nextReport) {
             nextReport = Clock::now() + std::chrono::milliseconds(100);
@@ -372,7 +369,7 @@ int run(const std::string& side, bool morse, Output mode, bool allowTest, Displa
                                      diag ? report : editor.text(),full ? &neighbors : nullptr,reading,
                                      useCard ? &card : nullptr);
                 const int rows = full ? fullHeight : useCard && card.minimal ? minimalHeight : height;
-                check(texture.submit(system,osd,id,pixels,rows,useCard ? cardWidth : width),"Overlay texture");
+                check(texture.submit(system,osd,id,pixels,rows,useCard && !full ? cardWidth : width),"Overlay texture");
                 if (!shown) check(osd->ShowOverlay(id),"ShowOverlay");
                 shown = true;
             }

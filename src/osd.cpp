@@ -9,7 +9,7 @@ std::vector<std::uint32_t>& render(const std::wstring& status, const std::wstrin
                                   const std::wstring& text, const Neighbors* neighbors,
                                   const std::wstring& reading, const OverlayCard* card) {
     const int rows = neighbors ? fullHeight : card && card->minimal ? minimalHeight : height;
-    const int columns = card ? cardWidth : width;
+    const int columns = card && !neighbors ? cardWidth : width;
     struct Canvas {
         std::vector<std::uint32_t> out;
         void* pixels = nullptr;
@@ -69,7 +69,19 @@ std::vector<std::uint32_t>& render(const std::wstring& status, const std::wstrin
                  draw(card->state,{122,8,columns-20,44},DT_RIGHT);
         } else ok = line(status,4,42);
         SelectObject(dc,font);
-        if (neighbors) {
+        if (card && neighbors) {
+            SetTextColor(dc,RGB(190,190,190));
+            ok = ok && draw(L"↑",{32,52,68,106},DT_LEFT)
+                    && draw(neighbors->above,{76,52,columns-24,106},DT_LEFT)
+                    && draw(L"↓",{32,162,68,216},DT_LEFT)
+                    && draw(neighbors->below,{76,162,columns-24,216},DT_LEFT);
+            auto previousBrush = SelectObject(dc,GetStockObject(DC_BRUSH));
+            auto previousPen = SelectObject(dc,GetStockObject(NULL_PEN));
+            SetDCBrushColor(dc,RGB(62,62,62));
+            ok = ok && RoundRect(dc,16,106,columns-16,162,20,20);
+            SelectObject(dc,previousPen);
+            SelectObject(dc,previousBrush);
+        } else if (neighbors) {
             auto center = [target=canvas.dc](const std::wstring& value, int top) {
                 RECT row{96,top,width-96,top+54};
                 return DrawTextW(target,value.c_str(),int(value.size()),&row,
@@ -83,14 +95,17 @@ std::vector<std::uint32_t>& render(const std::wstring& status, const std::wstrin
             if (!reading.empty()) SelectObject(dc,candidate);
             ok = ok && center(label,108);
             SetTextColor(dc,RGB(255,255,255));
-        } else if (card && !card->minimal) {
+        }
+        if (card && !card->minimal) {
             SetTextColor(dc,RGB(255,255,255));
             SelectObject(dc,candidate);
-            const int end = card->action.empty() ? columns-20 : columns-186;
-            ok = ok && draw(label,{20,46,end,104},DT_LEFT);
+            const int end = card->action.empty() ? columns-24 : columns-186;
+            const int top = neighbors ? 106 : 46;
+            const int bottom = neighbors ? 162 : 104;
+            ok = ok && draw(label,{neighbors ? 76 : 20,top,end,bottom},DT_LEFT);
             SelectObject(dc,small);
-            ok = ok && draw(card->action,{end+8,46,columns-20,104},DT_RIGHT);
-        } else if (!card) {
+            ok = ok && draw(card->action,{end+8,top,columns-24,bottom},DT_RIGHT);
+        } else if (!card && !neighbors) {
             SetTextColor(dc,RGB(255,255,255));
             if (!reading.empty()) SelectObject(dc,candidate);
             ok = ok && line(label,48,102);
