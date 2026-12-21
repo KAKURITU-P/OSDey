@@ -8,8 +8,8 @@
 [Setup]
 AppId=OSDey.Windows
 AppName=OSDey
-AppVersion=0.1.0-Beta2
-AppVerName=OSDey v0.1.0-Beta2
+AppVersion=0.1.0-Beta2.1
+AppVerName=OSDey v0.1.0-Beta2.1
 AppPublisher=有限Tok［浪漫きこう］
 AppPublisherURL=https://github.com/KAKURITU-P/OSDey
 DefaultDirName={localappdata}\Programs\OSDey
@@ -18,7 +18,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-OutputBaseFilename=OSDey-v0.1.0-Beta2-Setup-x64
+OutputBaseFilename=OSDey-v0.1.0-Beta2.1-Setup-x64
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

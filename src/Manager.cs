@@ -146,7 +146,8 @@ sealed class Manager : Form {
     readonly ComboBox hand, alphabet, display, delay;
     readonly CheckBox sound, post, live, shortcut, typing;
     static readonly string PreferencesDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OSDey");
-    static readonly string Preferences = Path.Combine(PreferencesDirectory,"preferences-v2.txt");
+    static readonly string Preferences = Path.Combine(PreferencesDirectory,"preferences-v3.txt");
+    static readonly string RotationPreferences = Path.Combine(PreferencesDirectory,"preferences-v2.txt");
     static readonly string LegacyPreferences = Path.Combine(PreferencesDirectory,"preferences-v1.txt");
     readonly Label state, detail, route;
     readonly Button run, cycle, phrases, symbols;
@@ -289,7 +290,7 @@ sealed class Manager : Form {
 
     public Manager() {
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        Text = "OSDey   /   v0.1.0-Beta2";
+        Text = "OSDey   /   v0.1.0-Beta2.1";
         Font = new Font("Yu Gothic UI",11);
         BackColor = Color.FromArgb(242,247,248);
         ForeColor = ink;
@@ -299,7 +300,7 @@ sealed class Manager : Form {
         ClientSize = new Size(920,642);
         display = PlacementPanel();
         Caption("OSDey",28,16,205,49,25,ink,true);
-        Caption("v0.1.0-Beta2",30,65,162,23,9,ink);
+        Caption("v0.1.0-Beta2.1",30,65,162,23,9,ink);
         state = Caption("停止中",324,23,568,34,15,teal,true);
         detail = Caption("SteamVRを起動し、使用する手を選んでください。",324,58,568,27,10,ink);
         Controls.Add(new Panel {Bounds=new Rectangle(28,100,864,1), BackColor=Color.FromArgb(211,222,227)});
@@ -371,13 +372,14 @@ sealed class Manager : Form {
         };
     }
     void SavePrefs(string file) {
-        // Never persist posting permission or text.
+        // Save the mode with the other preferences. Text stays in the current session.
         var data = new System.Collections.Generic.List<int> {
             hand.SelectedIndex, alphabet.SelectedIndex, display.SelectedIndex, delay.SelectedIndex,
             anchor.SelectedIndex, sound.Checked?1:0, live.Checked?1:0, shortcut.Checked?1:0, typing.Checked?1:0
         };
         foreach (int[] row in settings) data.AddRange(row);
         data.Add((int)repeatDelay.Value);
+        data.Add(post.Checked ? 1 : 0);
         Directory.CreateDirectory(Path.GetDirectoryName(file));
         string tmp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
         try {
@@ -393,11 +395,15 @@ sealed class Manager : Form {
             if(new FileInfo(file).Length>1024) return false;
             values=Array.ConvertAll(File.ReadAllText(file).Split(','),s=>Int32.Parse(s));
         } catch(Exception) { return false; }
-        bool hasRepeatDelay = values.Length == 10+settings.Length*defaults[0].Length;
-        int placementEnd = values.Length - (hasRepeatDelay ? 1 : 0);
+        int placementWithRotation = 9+settings.Length*defaults[0].Length;
+        bool hasPostPreference = values.Length == placementWithRotation+2;
+        bool hasRepeatDelay = hasPostPreference || values.Length == placementWithRotation+1;
+        int placementEnd = values.Length - (hasPostPreference ? 2 : hasRepeatDelay ? 1 : 0);
+        int postValue = hasPostPreference ? values[placementEnd+1] : 0;
         int fieldsPerAnchor = (placementEnd-9)/settings.Length;
         int delayValue = hasRepeatDelay ? values[placementEnd] : 300;
-        if (delayValue < repeatDelay.Minimum || delayValue > repeatDelay.Maximum ||
+        if (postValue < 0 || postValue > 1 ||
+            delayValue < repeatDelay.Minimum || delayValue > repeatDelay.Maximum ||
             placementEnd != 9+settings.Length*fieldsPerAnchor ||
             (fieldsPerAnchor != bars.Length && fieldsPerAnchor != defaults[0].Length)) return false;
         ComboBox[] fields={hand,alphabet,display,delay,anchor};
@@ -415,6 +421,7 @@ sealed class Manager : Form {
         }
         settings=next;
         repeatDelay.Value=delayValue;
+        post.Checked=postValue==1;
         for(int i=0;i<fields.Length;i++) fields[i].SelectedIndex=values[i];
         for(int i=0;i<flags.Length;i++) flags[i].Checked=values[5+i]!=0;
         LoadPlacement();
@@ -562,16 +569,22 @@ sealed class Manager : Form {
                     window.repeatDelay.Value=450;
                     window.SavePrefs(temp);
                     using(var restored=new Manager()) {
-                        if(!restored.LoadPrefs(temp) || restored.post.Checked || restored.Arguments().Contains("--typing")
+                        if(!restored.LoadPrefs(temp) || !restored.post.Checked || !restored.Arguments().Contains("--typing")
                            || !restored.Arguments().Contains("--no-double-click") || restored.Placement()!=window.Placement()
                            || restored.hand.SelectedIndex!=1 || restored.display.SelectedIndex!=1) return 8;
                         if (!restored.Arguments().Contains("--repeat-ms 450")) return 13;
                         restored.anchor.SelectedIndex=2;
                         if(restored.Placement()!="wrist,0,5,12,19,90,15,-20,0") return 11;
                         File.WriteAllText(temp,"1,0,1,0,2,1,1,1,1,0,12,0,27,90,0,10,0,24,90,0,5,12,19,90,0,-20,-75,54,90");
-                        if(!restored.LoadPrefs(temp) || restored.Placement()!="wrist,0,5,12,19,90,0,0,0" || restored.repeatDelay.Value!=300) return 12;
+                        if(!restored.LoadPrefs(temp) || restored.Placement()!="wrist,0,5,12,19,90,0,0,0" ||
+                           restored.repeatDelay.Value!=300 || restored.post.Checked || restored.Arguments().Contains("--osc"))
+                            return 12;
                         restored.post.Checked=true;
                         if(!restored.Arguments().Contains("--typing")) return 9;
+                        restored.post.Checked=false;
+                        restored.SavePrefs(temp);
+                        restored.post.Checked=true;
+                        if(!restored.LoadPrefs(temp) || restored.post.Checked || restored.Arguments().Contains("--osc")) return 14;
                         File.WriteAllText(temp,"bad");
                         if(restored.LoadPrefs(temp)) return 10;
                     }
@@ -579,12 +592,15 @@ sealed class Manager : Form {
                 window.Report("L INPUT / POST");
                 return window.state.Text.StartsWith("入力中") ? 0 : 3;
             }
-            string saved = File.Exists(Preferences) ? Preferences : LegacyPreferences;
+            string saved = File.Exists(Preferences) ? Preferences :
+                File.Exists(RotationPreferences) ? RotationPreferences : LegacyPreferences;
             if(!window.LoadPrefs(saved)) window.detail.Text="設定を読み込めないため初期値で起動しました。";
-            window.FormClosed += delegate {
+            Action savePreferences = delegate {
                 try { window.SavePrefs(Preferences); }
                 catch(Exception ex) { MessageBox.Show(ex.Message,"設定を保存できません"); }
             };
+            window.post.CheckedChanged += delegate { savePreferences(); };
+            window.FormClosed += delegate { savePreferences(); };
             if (command == "--vrchat-start" && Startup.Enabled()) {
                 window.Shown += delegate { window.StartWorker(); };
             }
